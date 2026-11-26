@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Colbeef · Simulador logístico</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+  <aside class="lateral">
+    <div class="lateral-marca">
+      <div class="logo-mark">CB</div>
+      <div>
+        <div class="lateral-nombre"><span class="col">Col</span><span class="beef">beef</span></div>
+        <div class="lateral-sub">Simulador logístico</div>
+      </div>
+    </div>
+    <nav class="tabs-bar">
+      <button class="nav-item tab-btn active" data-vista="operacion" type="button">
+        <span class="tab-nombre">Operación</span>
+        <span class="tab-hint">Sacrificio, frío y salida</span>
+      </button>
+      <button class="nav-item tab-btn" data-vista="clientes" type="button">
+        <span class="tab-nombre">Clientes</span>
+        <span class="tab-hint">Comportamiento 2026</span>
+      </button>
+      <button class="nav-item tab-btn" data-vista="preguntar" type="button">
+        <span class="tab-nombre">Preguntar</span>
+        <span class="tab-hint">Consultar y adjuntar</span>
+      </button>
+    </nav>
+    <div class="lateral-pie">
+      <span class="db-badge" id="conn-badge">
+        <span class="conn-dot" id="conn-dot"></span>
+        <span id="conn-txt">Conectando con SIRT…</span>
+      </span>
+      <span class="lateral-fecha" id="last-upd">Estudio 2026</span>
+    </div>
+  </aside>
+  <div class="container">
+    <header class="header">
+      <div class="logo-text">
+        <h1 id="pg-title">Operación</h1>
+        <p id="pg-sub">Sacrificio, almacenamiento y despacho de 2026</p>
+      </div>
+      <div class="header-right">
+        <span class="fecha-badge">2026</span>
+        <button class="btn-refresh" id="btn-actualizar" type="button">Actualizar estudio</button>
+      </div>
+    </header>
+
+    <section class="vista active" id="vista-operacion"></section>
+    <section class="vista" id="vista-clientes"></section>
+    <section class="vista vista-chat" id="vista-preguntar">
+      <div class="chat-card">
+        <div class="chat-intro" id="chat-intro"></div>
+        <div class="chat-log" id="chat-log"></div>
+        <form class="chat-form" id="chat-form">
+          <label class="btn-ghost btn-archivo">
+            Adjuntar
+            <input id="chat-archivo" type="file" accept=".csv,.txt,.xlsx,.xls,.pdf,.png,.jpg,.jpeg,.webp,.gif">
+          </label>
+          <div class="search-bar">
+            <input id="chat-input" type="text" maxlength="500" placeholder="Pregunta o adjunta un Excel, CSV, PDF o una imagen" autocomplete="off">
+          </div>
+          <button class="btn-refresh" id="chat-enviar" type="submit">Preguntar</button>
+          <p class="archivo-nombre" id="archivo-nombre"></p>
+        </form>
+      </div>
+    </section>
+  </div>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,954 @@
+import { calcularCapacidad } from './capacidades.js';
+import { obtenerEstudio, obtenerEstado, serieDe } from './estudio.service.js';
+import { documentosRelacionados, etiquetaExtension, extraerEnsenanza, listarDocumentos, obtenerMemoria, recordar, reglasRelacionadas } from './memoria.service.js';
+import { DIAS, fechaCorta, fechaLarga, finMes, hoyBogota, inicioMes, mesLargo, nombreDiaSemana, sumarDias } from './fechas.js';
+
+const nf = new Intl.NumberFormat('es-CO');
+const nf1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const MIN_DIAS_CAVA = 1;
+
+function diasDeSalida(dias) {
+  return Math.max(MIN_DIAS_CAVA, Math.round(Number(dias) || 0));
+}
+
+function textoMinimoCava() {
+  return 'Una canal permanece como mínimo un día en cava. Lo más pronto que se puede despachar es la noche del día siguiente; el mismo día del sacrificio no sale.';
+}
+
+const STOP = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'sa', 'sas', 's', 'a', 'cia', 'compania', 'empresa', 'cliente', 'clientes', 'en', 'el', 'por', 'para', 'con', 'sin', 'que', 'como', 'una', 'un', 'al', 'lo', 'su', 'sus', 'hoy', 'ayer', 'esta', 'este', 'ese', 'esa']);
+const VOCAB = new Set(['comportado', 'comportamiento', 'despacha', 'despachan', 'despacho', 'despacharian', 'despachamos', 'sacrificio', 'sacrifican', 'sacrificamos', 'sacrificada', 'almacenamiento', 'almacen', 'operacion', 'frio', 'dias', 'dia', 'reses', 'cuando', 'cuanto', 'cuantos', 'ahora', 'cava', 'plan', 'semana', 'siguiente', 'ahorra', 'ahorrar', 'tiene', 'tienen', 'tuvieron', 'mas', 'menos', 'promedio', 'planta', 'faena', 'salida', 'salidas', 'proyeccion', 'medias', 'canal', 'canales', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre', 'mismo', 'otro', 'programado', 'programadas', 'cumple', 'cumpliendo']);
+
+function normalizar(texto) {
+  return String(texto || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function fN(n) {
+  return nf.format(Math.round(Number(n) || 0));
+}
+
+function fD(n) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  return nf1.format(Number(n));
+}
+
+function fKg(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v) >= 1000) return `${nf1.format(v / 1000)} t`;
+  return `${fN(v)} kg`;
+}
+
+function diaHabitual(semana) {
+  let mejor = -1;
+  let max = 0;
+  semana.forEach((n, i) => {
+    if (n > max) {
+      max = n;
+      mejor = i;
+    }
+  });
+  return mejor >= 0 ? { indice: mejor, nombre: nombreDiaSemana(mejor), salidas: max } : null;
+}
+
+function sumarRango(serie, desde, hasta) {
+  const acc = { reses: 0, kgPie: 0, kgCanal: 0, medias: 0, yaDespachadas: 0, enCava: 0, diasSuma: 0, diasPeso: 0, diasActivos: 0 };
+  if (!serie) return { ...acc, diasPromedio: null };
+  for (const [dia, v] of Object.entries(serie)) {
+    if (dia < desde || dia > hasta) continue;
+    acc.reses += v.reses || 0;
+    acc.kgPie += v.kgPie || 0;
+    acc.kgCanal += v.kgCanal || 0;
+    acc.medias += v.medias || 0;
+    acc.yaDespachadas += v.yaDespachadas || 0;
+    acc.enCava += v.enCava || 0;
+    if (v.reses) acc.diasActivos += 1;
+    if (v.dias != null && v.yaDespachadas) {
+      acc.diasSuma += v.dias * v.yaDespachadas;
+      acc.diasPeso += v.yaDespachadas;
+    }
+  }
+  acc.diasPromedio = acc.diasPeso ? Math.round((acc.diasSuma / acc.diasPeso) * 100) / 100 : null;
+  acc.promedioDia = acc.diasActivos ? Math.round(acc.reses / acc.diasActivos) : 0;
+  return acc;
+}
+
+function sumarPlanta(estudio, desde, hasta) {
+  const acc = { reses: 0, emergencias: 0, kgPie: 0, kgCanal: 0, programadas: 0, salidas: 0, diasFaena: 0 };
+  for (const d of estudio.dias) {
+    if (d.dia < desde || d.dia > hasta) continue;
+    acc.reses += d.reses;
+    acc.emergencias += d.emergencias || 0;
+    acc.kgPie += d.kgPie;
+    acc.kgCanal += d.kgCanal;
+    acc.programadas += d.programadas || 0;
+    acc.salidas += d.salidas || 0;
+    if (d.reses) acc.diasFaena += 1;
+  }
+  return acc;
+}
+
+function recomendacionPlan(planta) {
+  const prog = planta.programadas || 0;
+  const emerg = planta.emergencias || 0;
+  const dePlan = Math.max(0, (planta.reses || 0) - emerg);
+  if (!prog) return '';
+  const faltan = prog - dePlan;
+  const textoEmerg = emerg === 0
+    ? ''
+    : emerg === 1
+      ? ' La res de emergencia ya sacrificada no descuenta ese número.'
+      : ` Las ${fN(emerg)} reses de emergencia ya sacrificadas no descuentan ese número.`;
+  if (faltan > 0) return `Quedan ${fN(faltan)} reses del plan cerrado por sacrificar.${textoEmerg}`;
+  if (faltan === 0) {
+    return emerg
+      ? `El plan cerrado de ${fN(prog)} reses ya se cubrió con sacrificio del plan. Hay ${fN(emerg)} de emergencia aparte, fuera de esa cuenta.`
+      : `El plan cerrado de ${fN(prog)} reses ya se cubrió con lo sacrificado del plan.`;
+  }
+  return `Hay ${fN(-faltan)} reses del plan sacrificadas por encima de las ${fN(prog)} programadas.${textoEmerg}`;
+}
+
+function textoEmergencia(planta) {
+  const n = planta.emergencias || 0;
+  if (!n) return '';
+  if (n === 1 && planta.reses === 1) {
+    return 'Esa res es un sacrificio de emergencia: se faenó sin estar en el plan y no cuenta como cumplimiento de la programación.';
+  }
+  if (n === 1) {
+    return '1 de esas reses es sacrificio de emergencia: se faenó sin estar en el plan y no cuenta como cumplimiento de la programación.';
+  }
+  return `${fN(n)} de esas reses son sacrificio de emergencia: se faenaron sin estar en el plan y no cuentan como cumplimiento de la programación.`;
+}
+
+function puntajeCliente(consulta, cliente) {
+  const nombre = normalizar(cliente.nombre);
+  const nit = normalizar(cliente.nit).replace(/\s/g, '');
+  const q = consulta.replace(/\s+/g, ' ').trim();
+  if (nit && q.replace(/\s/g, '').includes(nit) && nit.length >= 5) return 100;
+  const partes = nombre.split(' ').filter((p) => p.length >= 4 && !STOP.has(p));
+  const tokens = q.split(' ').filter((t) => t.length >= 4 && !STOP.has(t) && !VOCAB.has(t));
+  if (!tokens.length || !partes.length) return 0;
+  const hits = tokens.filter((token) => partes.some((parte) => parte === token || (token.length >= 5 && parte.startsWith(token))));
+  if (!hits.length) return 0;
+  return Math.min(99, 70 + hits.length * 8);
+}
+
+function buscarClientes(texto, clientes) {
+  const q = normalizar(texto);
+  return clientes
+    .map((cliente) => ({ cliente, puntaje: puntajeCliente(q, cliente) }))
+    .filter((r) => r.puntaje >= 55)
+    .sort((a, b) => b.puntaje - a.puntaje || b.cliente.reses - a.cliente.reses);
+}
+
+function periodoDe(texto, estudio) {
+  const t = normalizar(texto);
+  const hoy = estudio.hoy || hoyBogota();
+  const anoDesde = estudio.periodo.desde;
+  const anoHasta = estudio.periodo.hasta;
+  if (/\bhoy\b/.test(t)) return { desde: hoy, hasta: hoy, etiqueta: `hoy, ${fechaLarga(hoy)}` };
+  if (/\bayer\b/.test(t)) {
+    const ayer = sumarDias(hoy, -1);
+    return { desde: ayer, hasta: ayer, etiqueta: `ayer, ${fechaLarga(ayer)}` };
+  }
+  if (/esta semana/.test(t)) {
+    const indice = new Date(`${hoy}T12:00:00-05:00`).getUTCDay();
+    const desde = sumarDias(hoy, -((indice + 6) % 7));
+    return { desde, hasta: hoy, etiqueta: `esta semana (${fechaCorta(desde)} a ${fechaCorta(hoy)})` };
+  }
+  if (/semana pasada/.test(t)) {
+    const indice = new Date(`${hoy}T12:00:00-05:00`).getUTCDay();
+    const lunes = sumarDias(hoy, -((indice + 6) % 7));
+    const desde = sumarDias(lunes, -7);
+    const hasta = sumarDias(lunes, -1);
+    return { desde, hasta, etiqueta: `la semana pasada (${fechaCorta(desde)} a ${fechaCorta(hasta)})` };
+  }
+  if (/este mes/.test(t)) {
+    return { desde: inicioMes(hoy), hasta: hoy, etiqueta: mesLargo(hoy) };
+  }
+  if (/mes pasado|el mes anterior/.test(t)) {
+    const previo = sumarDias(inicioMes(hoy), -1);
+    return { desde: inicioMes(previo), hasta: finMes(previo), etiqueta: mesLargo(previo) };
+  }
+  const meses = {
+    enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6,
+    julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12,
+  };
+  for (const [nombre, numero] of Object.entries(meses)) {
+    if (new RegExp(`\\b${nombre}\\b`).test(t)) {
+      const mes = `${hoy.slice(0, 4)}-${String(numero).padStart(2, '0')}-01`;
+      const fin = finMes(mes);
+      return { desde: mes, hasta: fin > anoHasta ? anoHasta : fin, etiqueta: mesLargo(mes) };
+    }
+  }
+  const iso = texto.match(/\b(2026-\d{2}-\d{2})\b/);
+  if (iso) return { desde: iso[1], hasta: iso[1], etiqueta: fechaLarga(iso[1]) };
+  return { desde: anoDesde, hasta: anoHasta, etiqueta: '2026' };
+}
+
+function diasObjetivoDe(texto) {
+  const t = normalizar(texto);
+  if (/mismo dia|el mismo dia del sacrificio|sale hoy/.test(t)) return 0;
+  if (/dia siguiente|al otro dia|noche siguiente|manana en la noche/.test(t)) return 1;
+  const m = t.match(/(\d+)\s*dias?/);
+  if (m && /despach|frio|almacen|salga|salir|retir/.test(t)) return Number(m[1]);
+  return null;
+}
+
+function resesDe(texto) {
+  const t = normalizar(texto);
+  const medias = t.match(/(\d[\d\.]*)\s*(medias?|canales)/);
+  if (medias) return { cantidad: Number(medias[1].replace(/\./g, '')), unidad: 'medias' };
+  const reses = t.match(/(\d[\d\.]*)\s*(reses|animales|cabezas|ganado)?/);
+  if (!reses) return null;
+  const cantidad = Number(String(reses[1]).replace(/\./g, ''));
+  if (!Number.isFinite(cantidad) || cantidad < 1 || cantidad > 20000) return null;
+  if (cantidad === 2026) return null;
+  if (!reses[2] && cantidad < 20 && /dias?/.test(t)) return null;
+  return { cantidad, unidad: 'reses' };
+}
+
+function fueraDeAlcance() {
+  return {
+    tipo: 'ayuda',
+    titulo: 'Esa consulta no está en la operación logística',
+    parrafos: [
+      'Este agente consulta sacrificio, almacenamiento en cava, despacho y el comportamiento de los clientes en 2026, con los movimientos de SIRT.',
+      'Precios, cartera, nómina y costos de transporte no hacen parte de este estudio.',
+    ],
+    cifras: [],
+    columnas: [],
+    filas: [],
+    sugerencias: [
+      '¿Cómo va la operación de 2026?',
+      '¿Qué hay ahora en cava?',
+      '¿Qué clientes tienen más días de almacenamiento?',
+    ],
+  };
+}
+
+function sinEstudio() {
+  const estado = obtenerEstado();
+  return {
+    tipo: 'espera',
+    titulo: 'El estudio todavía se está armando',
+    parrafos: [estado.error || `${estado.fase}. En un momento se puede preguntar por la operación y por los clientes.`],
+    cifras: [],
+    columnas: [],
+    filas: [],
+    sugerencias: [],
+  };
+}
+
+function ayuda() {
+  return {
+    tipo: 'ayuda',
+    titulo: 'Qué se puede consultar',
+    parrafos: [
+      'Pregunta por la operación logística o por un cliente. Las cifras salen del sacrificio, la cava y el despacho registrados en SIRT durante 2026.',
+      'También se puede proyectar: si hoy se sacrifican tantas reses, o si el despacho se hace en menos días, el agente calcula el almacenamiento con el ritmo que ese cliente ya tuvo este año. El mínimo de la operación es un día en cava: la salida más temprana es la noche del día siguiente.',
+      'Las cifras de la planta se actualizan solas desde SIRT. Lo que queda en la base del agente son las preguntas, las reglas que le enseñes y los archivos que adjuntas: Excel, CSV, TXT, PDF o una imagen.',
+    ],
+    cifras: [],
+    columnas: ['Tema', 'Ejemplo'],
+    filas: [
+      ['Operación del año, un mes o un día', '¿Cómo va noviembre?'],
+      ['Sacrificio frente al despacho', '¿Cómo se relaciona el sacrificio de hoy con las salidas?'],
+      ['Plan de faena', '¿Se está cumpliendo el plan de esta semana?'],
+      ['Inventario en cava', '¿Qué hay ahora en almacenamiento?'],
+      ['Un cliente', '¿Cómo se ha comportado Olímpica?'],
+      ['Comparar clientes', 'Compara Olímpica y Zuluaga'],
+      ['Días de frío', '¿Qué clientes alargan más el almacenamiento?'],
+      ['Proyección', 'Si hoy se sacrifican 400 reses, ¿cuándo se despachan?'],
+      ['Menos días en cava', 'Si Olímpica se despacha al día siguiente, ¿cuánto frío se ahorra?'],
+      ['Enseñarle una regla', 'Recuerda que el despacho de Olímpica es el sábado'],
+      ['Archivo o imagen', 'Adjunta un Excel, CSV, PDF o una foto y pregunta por lo que dice'],
+      ['Capacidad de cava', '¿Cuántas reses caben al día y a qué hora se sacrifica?'],
+    ],
+    sugerencias: [
+      '¿Cómo va la operación de 2026?',
+      '¿Qué hay ahora en cava?',
+      '¿Qué clientes tienen más días de almacenamiento?',
+    ],
+  };
+}
+
+function respuesta(base) {
+  return {
+    cifras: [],
+    columnas: [],
+    filas: [],
+    sugerencias: [],
+    ...base,
+  };
+}
+
+export async function responder(pregunta) {
+  const salida = await resolver(pregunta);
+  return aplicarMemoria(salida, pregunta);
+}
+
+function citaDeArchivo(doc) {
+  const texto = `Según el archivo ${doc.nombre}: ${doc.lineas.join(' / ')}`;
+  return texto.length > 700 ? `${texto.slice(0, 697)}…` : texto;
+}
+
+function aplicarMemoria(salida, pregunta) {
+  if (!salida || salida.tipo === 'memoria' || salida.tipo === 'archivo') return salida;
+  const docs = documentosRelacionados(pregunta);
+  if (docs.length && salida.titulo === 'No ubiqué esa consulta en los clientes ni en un periodo') {
+    return respuesta({
+      tipo: 'archivo',
+      titulo: 'Esto está en los archivos guardados',
+      parrafos: docs.map((d) => `Según el archivo ${d.nombre}:\n${d.lineas.join('\n')}`),
+      nota: 'Estas son las líneas que coinciden con la pregunta. El texto completo está en la base del agente.',
+      sugerencias: ['¿Qué archivos tienes en memoria?'],
+    });
+  }
+  const relacionadas = reglasRelacionadas(`${pregunta} ${salida.titulo || ''}`);
+  const nuevas = relacionadas
+    .map((r) => r.texto)
+    .filter((texto) => !JSON.stringify(salida).includes(texto.slice(0, 48)));
+  const citas = docs
+    .map(citaDeArchivo)
+    .filter((texto) => !JSON.stringify(salida).includes(texto.slice(0, 48)));
+  if (!nuevas.length && !citas.length) return salida;
+  return { ...salida, nota: [salida.nota, ...nuevas, ...citas].filter(Boolean).join(' ') };
+}
+
+async function reglasGuardadas() {
+  const data = await obtenerMemoria();
+  return respuesta({
+    tipo: 'memoria',
+    titulo: 'Lo que el agente tiene en memoria',
+    parrafos: [
+      'Las cifras de sacrificio, cava y despacho salen de SIRT y se actualizan solas. Aquí queda lo que se le ha enseñado y se usa cuando la consulta tiene que ver con eso.',
+      textoDocumentos(listarDocumentos()),
+    ],
+    columnas: ['Origen', 'Regla'],
+    filas: data.reglas.map((r) => [r.fija ? 'Operación' : 'Enseñada', r.texto]),
+    sugerencias: ['¿Cómo va la operación de hoy?', 'Recuerda que una canal no sale el mismo día del sacrificio'],
+  });
+}
+
+function textoDocumentos(docs) {
+  if (!docs.length) return 'Todavía no hay archivos en la base. En Preguntar se puede adjuntar Excel, CSV, TXT, PDF o una imagen.';
+  const nombres = docs.slice(0, 12).map((d) => d.nombre).join(', ');
+  const resto = docs.length > 12 ? ` y ${docs.length - 12} más` : '';
+  return `En la base hay ${docs.length === 1 ? '1 archivo' : `${docs.length} archivos`}: ${nombres}${resto}.`;
+}
+
+function listarArchivos() {
+  const docs = listarDocumentos();
+  if (!docs.length) {
+    return respuesta({
+      tipo: 'memoria',
+      titulo: 'Todavía no hay archivos en la base',
+      parrafos: ['En Preguntar, Adjuntar recibe Excel, CSV, TXT, PDF o una imagen. El texto que se pueda leer queda escrito en la base del agente.'],
+      sugerencias: ['¿Qué reglas tienes en memoria?'],
+    });
+  }
+  return respuesta({
+    tipo: 'memoria',
+    titulo: 'Archivos en la base del agente',
+    parrafos: [
+      docs.length === 1
+        ? 'Hay 1 archivo. El texto leído está escrito en la base y se cita cuando una pregunta coincide con él.'
+        : `Hay ${docs.length} archivos. El texto leído está escrito en la base y se cita cuando una pregunta coincide con él.`,
+    ],
+    columnas: ['Archivo', 'Tipo', 'Caracteres', 'Comienzo'],
+    filas: docs.slice(0, 30).map((d) => [
+      d.nombre,
+      etiquetaExtension(d.extension),
+      nf.format(d.caracteres),
+      (d.preview || '').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Sin texto legible',
+    ]),
+    nota: docs.length > 30 ? `Se muestran 30 de ${docs.length}.` : 'El texto completo de cada archivo está en la base.',
+    sugerencias: ['¿Qué reglas tienes en memoria?'],
+  });
+}
+
+function esListadoArchivos(t) {
+  return /^(que archivos|que documentos|que imagenes)\b/.test(t)
+    || /\b(archivos tienes|documentos tienes|imagenes tienes|archivos en memoria|documentos en memoria|archivos guardados|documentos guardados|que has guardado)\b/.test(t)
+    || (/\b(muestra|muestrame|lista|listar)\b/.test(t) && /\b(archivos|documentos|imagenes)\b/.test(t));
+}
+
+function resolver(pregunta) {
+  const texto = String(pregunta || '').trim();
+  const t = normalizar(texto);
+  if (!t) return ayuda();
+  if (esListadoArchivos(t)) return listarArchivos();
+  const estudio = obtenerEstudio();
+  if (!estudio) return sinEstudio();
+  if (/\b(precio|precios|factura|facturas|cartera|nomina|sueldo|empleado|empleados|costo de transporte)\b/.test(t)) {
+    return fueraDeAlcance();
+  }
+  if (/^(ayuda|que puedes|que sabes|como te pregunto)\b/.test(t) || /que puedes consultar|que puedo preguntar/.test(t)) {
+    return ayuda();
+  }
+  const ensenanza = extraerEnsenanza(texto);
+  if (ensenanza) {
+    return recordar(ensenanza).then((regla) => respuesta({
+      tipo: 'memoria',
+      titulo: 'Quedó en la memoria del agente',
+      parrafos: [
+        regla.texto,
+        'La voy a usar cuando una consulta tenga que ver con eso. Las cifras de la planta siguen saliendo de SIRT y se actualizan solas.',
+      ],
+      sugerencias: ['¿Qué reglas tienes en memoria?', '¿Cómo va la operación de hoy?'],
+    }));
+  }
+  if (/\b(que reglas|reglas que|que has aprendido|que recuerdas|que tienes en memoria|reglas tienes)\b/.test(t)) {
+    return reglasGuardadas();
+  }
+
+  if (esCapacidad(t)) return explicarCapacidad(estudio);
+
+  const periodo = periodoDe(texto, estudio);
+  const encontrados = buscarClientes(texto, estudio.clientes);
+  const objetivo = diasObjetivoDe(texto);
+  const cantidad = resesDe(texto);
+  const esSimulacion = /\b(si hoy|si manana|que pasa si|como seria|como quedaria|proyecta|simula|escenario)\b/.test(t)
+    || (objetivo != null && /\b(despach|frio|almacen|sacrif|reses|canales|medias)\b/.test(t))
+    || (cantidad && /\b(si|proyect|sacrific|despach)\b/.test(t) && /\b(reses|animales|cabezas|canales|medias)\b/.test(t));
+
+  if (esSimulacion) return simular({ estudio, periodo, encontrados, objetivo, cantidad, texto });
+  if (/\bcompar/.test(t)) return comparar(encontrados, periodo, estudio);
+  if (esRanking(t, encontrados)) return ranking(t, periodo, estudio);
+  if (/\b(mejorar|mejora|reducir|bajar los dias|menos dias|optimiz)\b/.test(t)) return mejorar(estudio, periodo);
+  if (/\b(plan de faena|plan de la|programad|predestin|previsto|se cumple el plan|cumpliendo el plan)\b/.test(t) || (/\bplan\b/.test(t) && /\b(faena|sacrif|operacion|hoy|semana|mes)\b/.test(t))) {
+    return plan(estudio, periodo);
+  }
+  if (encontrados.length > 1 && encontrados[0].puntaje - encontrados[1].puntaje < 8 && encontrados[0].puntaje < 96) {
+    return aclarar(encontrados);
+  }
+  if (encontrados.length >= 1 && encontrados[0].puntaje >= 70) {
+    return ficha(encontrados[0].cliente, periodo, estudio);
+  }
+  if (/\b(cava|inventario|almacen|en frio)\b/.test(t) && /\b(ahora|actual|hoy|hay|queda|tiene|cuanto)\b/.test(t)) {
+    return inventario(estudio);
+  }
+  if (/\b(operacion|resumen|como va|como va el|como esta|como ha|relacion|frente al despacho|sacrificio y despacho)\b/.test(t) || periodo.etiqueta !== '2026') {
+    return resumen(estudio, periodo);
+  }
+  if (encontrados.length === 1) return ficha(encontrados[0].cliente, periodo, estudio);
+  return respuesta({
+    tipo: 'ayuda',
+    titulo: 'No ubiqué esa consulta en los clientes ni en un periodo',
+    parrafos: [
+      'Puedo responder por la operación de sacrificio, almacenamiento y despacho, o por el nombre de un cliente de 2026.',
+      'Prueba con el apellido, la razón social, un mes, o una proyección de reses.',
+    ],
+    sugerencias: [
+      '¿Cómo va la operación de 2026?',
+      '¿Cómo se ha comportado Olímpica?',
+      'Si hoy se sacrifican 400 reses, ¿cuándo se despachan?',
+    ],
+  });
+}
+
+function esCapacidad(t) {
+  if (/\b(capacidad|capacidades|oreo|contingencia)\b/.test(t)) return true;
+  if (/\b(a que hora|que horas|horario|en que horas|a que horas)\b/.test(t)) return true;
+  if (/\b(como deberia|como se deberia|cuando se deberia)\b/.test(t) && /\b(despach|sacrific)\b/.test(t)) return true;
+  return /\b(cuantas|cuantos|cuanto)\b/.test(t) && /\b(caben|cabe|puedo|puede|capacidad|almacen)\b/.test(t);
+}
+
+function horaTxt(hora) {
+  return `${String(hora).padStart(2, '0')}:00`;
+}
+
+function explicarCapacidad(estudio) {
+  const cap = calcularCapacidad(estudio);
+  const habitual = diaHabitual(estudio.planta.semana);
+  const ocupadas = Math.round(cap.ocupadas * 10) / 10;
+  const libre = Math.round(cap.libre * 10) / 10;
+  const parrafos = [
+    `La tabla de canales deja ${fN(cap.operativa)} en capacidad operativa: cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10. Oreo suma ${fN(cap.contingencia)} y es solo contingencia. Cava 7 tiene ${fN(cap.excluida)} y no entra en contingencia ni en capacidad operativa.`,
+    `${cap.equivalencia} Ahora hay ${fN(cap.medias)} medias en cava, equivalentes a ${fD(ocupadas)} reses. En la capacidad operativa quedan ${fD(libre)} canales libres.`,
+  ];
+  if (cap.dias && cap.faenaConFrioObservado != null) {
+    parrafos.push(`Con el frío observado de ${fD(cap.dias)} días, la faena que llena esas ${fN(cap.operativa)} canales sin pasarlas es ${fN(cap.faenaConFrioObservado)} reses al día. Si todo saliera en el mínimo de 1 día, la noche siguiente, el tope de la capacidad operativa sería ${fN(cap.faenaMinimoUnDia)} reses al día. Sumando Oreo, con el mismo frío observado, el tope sube a ${fN(cap.faenaConContingencia)} reses al día.`);
+  }
+  if (cap.diaTipico) {
+    parrafos.push(`Un día con faena en 2026 promedia ${fN(cap.diaTipico)} reses. Ese es el ritmo registrado, no una meta.`);
+  }
+  const horas = (cap.horas || []).filter((h) => h.reses > 0);
+  if (horas.length) {
+    const totalHoras = horas.reduce((s, h) => s + h.reses, 0);
+    const pico = [...horas].sort((a, b) => b.reses - a.reses)[0];
+    const principales = horas
+      .filter((h) => h.reses >= totalHoras * 0.05)
+      .sort((a, b) => a.hora - b.hora);
+    const lista = (principales.length ? principales : [pico])
+      .map((h) => `${horaTxt(h.hora)} (${fN(h.reses)} reses)`)
+      .join(', ');
+    parrafos.push(`La hora de insensibilización con más reses en 2026 es las ${horaTxt(pico.hora)}, con ${fN(pico.reses)}. Las horas que concentran al menos el 5% del año son ${lista}. Eso es lo registrado; la tabla de cavas no trae un turno. El despacho no tiene hora en esos datos: lo más pronto es la noche del día siguiente.`);
+  } else {
+    parrafos.push('Esta lectura todavía no trae la hora de insensibilización. La tabla de cavas no define un horario de despacho; la salida más temprana es la noche del día siguiente.');
+  }
+  if (habitual) {
+    parrafos.push(`El día con más salidas de cava registradas es el ${habitual.nombre}, con ${fN(habitual.salidas)} medias.`);
+  }
+  const hoy = (estudio.dias || []).find((d) => d.dia === estudio.hoy);
+  let recomendacion = `Despachar como pronto la noche del día siguiente y no pasar de ${fN(cap.faenaConFrioObservado || cap.faenaMinimoUnDia)} reses al día si se quiere permanecer en las ${fN(cap.operativa)} canales operativas con el frío observado.`;
+  if (hoy?.programadas) {
+    const faltan = hoy.programadas - Math.max(0, (hoy.reses || 0) - (hoy.emergencias || 0));
+    if (faltan > 0) {
+      recomendacion += ` El plan cerrado de hoy todavía tiene ${fN(faltan)} reses por sacrificar. Con ${fD(libre)} canales operativos libres, ese pendiente cabe en la cava.`;
+    }
+  }
+  return respuesta({
+    tipo: 'capacidad',
+    titulo: 'Capacidad de cava y faena que cabe',
+    parrafos,
+    cifras: [
+      { etiqueta: 'Capacidad operativa', valor: fN(cap.operativa), tono: 'verde' },
+      { etiqueta: 'Contingencia Oreo', valor: fN(cap.contingencia), tono: 'amar' },
+      { etiqueta: 'Faena que cabe al día', valor: fN(cap.faenaConFrioObservado || 0), tono: 'rojo' },
+      { etiqueta: 'Canales libres', valor: fD(libre), tono: 'neutro' },
+    ],
+    columnas: ['Cava', 'Canales', 'Uso'],
+    filas: cap.cavas.map((c) => [c.nombre, fN(c.canales), c.uso === 'operativa' ? 'Operativa' : c.uso === 'contingencia' ? 'Contingencia' : 'No cuenta']),
+    sugerencias: ['¿Cómo va el plan de hoy?', '¿Qué hay ahora en cava?'],
+    nota: 'Cava 5 cuenta como operativa, con 168 canales. Cava 7 no se suma.',
+    recomendacion,
+  });
+}
+
+function esRanking(t, encontrados) {
+  const palabras = /\b(ranking|top|quienes|quien tiene|cuales clientes|los que mas|los que menos|mas dias|menos dias|mayor almacenamiento|clientes con mas)\b/.test(t);
+  if (!palabras) return false;
+  if (encontrados.length === 1 && encontrados[0].puntaje >= 80 && !/\b(quienes|cuales|ranking|top|los que)\b/.test(t)) return false;
+  return true;
+}
+
+function aclarar(encontrados) {
+  const lista = encontrados.slice(0, 5);
+  return respuesta({
+    tipo: 'aclarar',
+    titulo: 'Hay varios clientes parecidos',
+    parrafos: ['Elige el cliente para ver cómo se ha movido en 2026.'],
+    columnas: ['Cliente', 'Reses 2026'],
+    filas: lista.map((r) => [r.cliente.nombre, fN(r.cliente.reses)]),
+    sugerencias: lista.map((r) => `¿Cómo se ha comportado ${r.cliente.nombre}?`),
+  });
+}
+
+function resumen(estudio, periodo) {
+  const planta = sumarPlanta(estudio, periodo.desde, periodo.hasta);
+  const clientesPeriodo = estudio.clientes.map((c) => ({ cliente: c, acc: sumarRango(serieDe(c.id), periodo.desde, periodo.hasta) }));
+  const medias = clientesPeriodo.reduce((s, r) => s + r.acc.medias, 0);
+  const despachadas = clientesPeriodo.reduce((s, r) => s + r.acc.yaDespachadas, 0);
+  const enCava = clientesPeriodo.reduce((s, r) => s + r.acc.enCava, 0);
+  const diasPeso = clientesPeriodo.reduce((s, r) => s + (r.acc.diasPeso || 0), 0);
+  const diasSuma = clientesPeriodo.reduce((s, r) => s + (r.acc.diasSuma || 0), 0);
+  const dias = diasPeso ? diasSuma / diasPeso : estudio.planta.diasPromedio;
+  const cobertura = planta.reses ? Math.round((planta.salidas / (planta.reses * 2)) * 100) : 0;
+  const habitual = diaHabitual(estudio.planta.semana);
+  const unDia = periodo.desde === periodo.hasta;
+
+  const cuantas = planta.reses === 1 ? '1 res' : `${fN(planta.reses)} reses`;
+  const verbo = planta.reses === 1 ? 'sacrificó' : 'sacrificaron';
+  const cuando = /^(hoy|ayer)/.test(periodo.etiqueta)
+    ? periodo.etiqueta.charAt(0).toUpperCase() + periodo.etiqueta.slice(1)
+    : `El ${periodo.etiqueta}`;
+  const parrafos = [
+    unDia
+      ? `${cuando} se ${verbo} ${cuantas} (${fKg(planta.kgPie)} en pie). Ese mismo día salieron de cava ${fN(planta.salidas)} medias canal de lo sacrificado en 2026.`
+      : `En ${periodo.etiqueta} se ${verbo} ${cuantas} en ${fN(planta.diasFaena)} días de faena, con ${fKg(planta.kgPie)} en pie y ${fKg(planta.kgCanal)} en canal.`,
+    `De esas reses quedaron registradas ${fN(medias)} medias canal. Ya se despacharon ${fN(despachadas)} y ${fN(enCava)} siguen en cava. El frío de lo que ya salió promedia ${fD(dias)} días.`,
+    `La salida del calendario no es el mismo lote del sacrificio del día. ${textoMinimoCava()} Con ${fD(dias)} días de almacenamiento, lo que se despacha hoy suele venir de la faena de unos ${fN(diasDeSalida(dias))} días atrás. ${habitual ? `El despacho se concentra los ${habitual.nombre}.` : ''}`,
+  ];
+  const avisoEmergencia = textoEmergencia(planta);
+  if (avisoEmergencia) parrafos.push(avisoEmergencia);
+  if (estudio.planDisponible && planta.programadas) {
+    const dePlan = planta.reses - (planta.emergencias || 0);
+    const dif = dePlan - planta.programadas;
+    const signo = dif === 0 ? 'igual al plan' : dif > 0 ? `${fN(dif)} reses de plan por encima de lo programado` : `${fN(Math.abs(dif))} reses de plan por debajo de lo programado`;
+    parrafos.push(`El plan de faena cerrado para ese periodo marca ${fN(planta.programadas)} reses. Sin contar la emergencia, lo sacrificado quedó ${signo}.`);
+  }
+
+  const top = clientesPeriodo
+    .filter((r) => r.acc.reses > 0)
+    .sort((a, b) => b.acc.reses - a.acc.reses)
+    .slice(0, 5);
+
+  return respuesta({
+    tipo: 'resumen',
+    titulo: `Operación ${periodo.etiqueta}`,
+    parrafos: parrafos.map((p) => p.replace(/\s+/g, ' ').trim()),
+    cifras: [
+      { etiqueta: planta.reses && planta.emergencias === planta.reses ? 'Reses de emergencia' : 'Reses sacrificadas', valor: fN(planta.reses), tono: 'rojo' },
+      { etiqueta: 'Días promedio en cava', valor: fD(dias), tono: 'amar' },
+      { etiqueta: 'Medias despachadas', valor: fN(despachadas), tono: 'verde' },
+      { etiqueta: 'Medias aún en cava', valor: fN(enCava), tono: 'neutro' },
+    ],
+    columnas: ['Cliente', 'Reses', 'Kg en pie'],
+    filas: top.map((r) => [r.cliente.nombre, fN(r.acc.reses), fKg(r.acc.kgPie)]),
+    sugerencias: [
+      top[0] ? `¿Cómo se ha comportado ${top[0].cliente.nombre}?` : '¿Qué clientes tienen más días de almacenamiento?',
+      '¿Qué hay ahora en cava?',
+      '¿Qué clientes tienen más días de almacenamiento?',
+    ],
+    nota: cobertura ? `Las salidas del periodo equivalen al ${cobertura}% de dos medias por res sacrificada. Es una relación de calendario, no del mismo lote.` : '',
+    recomendacion: recomendacionPlan(planta),
+  });
+}
+
+function ficha(cliente, periodo, estudio) {
+  const acc = sumarRango(serieDe(cliente.id), periodo.desde, periodo.hasta);
+  const anual = periodo.etiqueta === '2026';
+  const dias = anual ? cliente.diasPromedio : acc.diasPromedio;
+  const habitual = diaHabitual(cliente.semana);
+  const enCava = anual ? cliente.enCava : acc.enCava;
+  const medias = anual ? cliente.medias : acc.medias;
+  const despachadas = anual ? cliente.despachadas : acc.yaDespachadas;
+  const promedio = acc.promedioDia || cliente.promedioDia;
+  const parrafos = [];
+
+  if (!acc.reses && !medias) {
+    parrafos.push(`${cliente.nombre} no tiene sacrificio registrado en ${periodo.etiqueta}. En el año lleva ${fN(cliente.reses)} reses, entre el ${fechaCorta(cliente.primera)} y el ${fechaCorta(cliente.ultima)}.`);
+  } else {
+    parrafos.push(`${cliente.nombre} en ${periodo.etiqueta}: ${fN(acc.reses)} reses, ${fKg(acc.kgPie)} en pie y ${fKg(acc.kgCanal)} en canal. Son ${fN(medias)} medias canal, de las cuales ${fN(despachadas)} ya salieron de cava y ${fN(enCava)} siguen en frío.`);
+    if (dias != null) {
+      parrafos.push(`Lo que ya se despachó estuvo en promedio ${fD(dias)} días en almacenamiento. ${habitual ? `El día de salida más frecuente es el ${habitual.nombre} (${fN(habitual.salidas)} medias en el año).` : ''}`);
+    } else {
+      parrafos.push('Todavía no hay salidas de cava suficientes para calcular los días de almacenamiento de este periodo.');
+    }
+    if (habitual && dias != null) {
+      parrafos.push(`Dato observado: el día con más salidas es el ${habitual.nombre} (${fN(habitual.salidas)} medias) y el frío de lo ya despachado promedia ${fD(dias)} días.${promedio ? ` Un día con faena de este cliente promedia ${fN(promedio)} reses.` : ''}`);
+    }
+  }
+  const anticipo = dias != null ? diasDeSalida(dias) : null;
+  const recomendacionCliente = habitual && anticipo
+    ? `Faenar a ${cliente.nombre} ${anticipo} día${anticipo === 1 ? '' : 's'} antes del ${habitual.nombre}. Ese plazo es el promedio observado de ${fD(dias)} días, con el mínimo de 1 día porque la salida más temprana es la noche siguiente. No hay en estos datos un pedido futuro ya fechado.`
+    : '';
+
+  const meses = cliente.meses.filter((m) => m.mes.slice(0, 7) >= periodo.desde.slice(0, 7) && m.mes.slice(0, 7) <= periodo.hasta.slice(0, 7));
+  return respuesta({
+    tipo: 'ficha',
+    titulo: cliente.nombre,
+    parrafos: parrafos.map((p) => p.replace(/\s+/g, ' ').trim()),
+    cifras: [
+      { etiqueta: 'Reses', valor: fN(acc.reses), tono: 'rojo' },
+      { etiqueta: 'Días en cava', valor: fD(dias), tono: 'amar' },
+      { etiqueta: 'Despachadas', valor: fN(despachadas), tono: 'verde' },
+      { etiqueta: 'Aún en cava', valor: fN(enCava), tono: 'neutro' },
+    ],
+    columnas: ['Mes', 'Reses', 'Días en cava', 'Despachadas', 'En cava'],
+    filas: meses.map((m) => [m.etiqueta, fN(m.reses), fD(m.diasPromedio), fN(m.despachadas), fN(m.enCava)]),
+    sugerencias: [
+      promedio ? `Si hoy se sacrifican ${fN(promedio)} reses de ${cliente.nombre}, ¿cuándo se despachan?` : `¿Cómo va el plan de hoy?`,
+      '¿Qué clientes tienen más días de almacenamiento?',
+    ],
+    recomendacion: recomendacionCliente,
+  });
+}
+
+function ranking(t, periodo, estudio) {
+  const porDias = /\bdias|frio|almacen|demor/.test(t);
+  const porCava = /\bcava|inventario|sin despach|pendient/.test(t) && !porDias;
+  const porKg = /\bkg|peso|kilos/.test(t);
+  const asc = /\bmenos\b/.test(t) && !/\bmas\b/.test(t);
+  const filasBase = estudio.clientes.map((c) => ({ c, acc: sumarRango(serieDe(c.id), periodo.desde, periodo.hasta) }));
+  let lista = filasBase.filter((r) => r.acc.reses >= (porDias ? 30 : 1));
+  if (porDias) lista = lista.filter((r) => (periodo.etiqueta === '2026' ? r.c.diasPromedio : r.acc.diasPromedio) != null);
+  const valor = (r) => {
+    if (porCava) return periodo.etiqueta === '2026' ? r.c.enCava : r.acc.enCava;
+    if (porKg) return r.acc.kgPie;
+    if (porDias) return periodo.etiqueta === '2026' ? r.c.diasPromedio : r.acc.diasPromedio;
+    return r.acc.reses;
+  };
+  lista.sort((a, b) => asc ? valor(a) - valor(b) : valor(b) - valor(a));
+  const top = lista.slice(0, 12);
+  const titulo = porDias
+    ? `Clientes con ${asc ? 'menos' : 'más'} días de almacenamiento`
+    : porCava
+      ? 'Clientes con más producto aún en cava'
+      : porKg
+        ? 'Clientes por peso en pie'
+        : 'Clientes por reses sacrificadas';
+  return respuesta({
+    tipo: 'ranking',
+    titulo: `${titulo} · ${periodo.etiqueta}`,
+    parrafos: [
+      porDias
+        ? 'El orden usa clientes con al menos 30 reses en el periodo, para no destacar un lote pequeño. Los días son el promedio entre el ingreso a cava y la salida, en medias canal 1 y 2.'
+        : 'El listado sale del sacrificio de 2026 asignado al propietario activo del animal.',
+    ],
+    columnas: ['Cliente', 'Reses', 'Días en cava', 'En cava', 'Despachadas'],
+    filas: top.map((r) => {
+      const dias = periodo.etiqueta === '2026' ? r.c.diasPromedio : r.acc.diasPromedio;
+      const enCava = periodo.etiqueta === '2026' ? r.c.enCava : r.acc.enCava;
+      const desp = periodo.etiqueta === '2026' ? r.c.despachadas : r.acc.yaDespachadas;
+      return [r.c.nombre, fN(r.acc.reses), fD(dias), fN(enCava), fN(desp)];
+    }),
+    sugerencias: top[0] ? [`¿Cómo se ha comportado ${top[0].c.nombre}?`, '¿Cómo se puede bajar los días de almacenamiento?'] : [],
+  });
+}
+
+function comparar(encontrados, periodo, estudio) {
+  if (encontrados.length < 2) {
+    return respuesta({
+      tipo: 'aclarar',
+      titulo: 'Falta el otro cliente',
+      parrafos: ['Nombra los dos clientes. Por ejemplo: compara Olímpica y Zuluaga.'],
+      sugerencias: estudio.clientes.slice(0, 2).length === 2
+        ? [`Compara ${estudio.clientes[0].nombre} y ${estudio.clientes[1].nombre}`]
+        : [],
+    });
+  }
+  const [a, b] = [encontrados[0].cliente, encontrados[1].cliente];
+  const aa = sumarRango(serieDe(a.id), periodo.desde, periodo.hasta);
+  const bb = sumarRango(serieDe(b.id), periodo.desde, periodo.hasta);
+  const da = periodo.etiqueta === '2026' ? a.diasPromedio : aa.diasPromedio;
+  const db = periodo.etiqueta === '2026' ? b.diasPromedio : bb.diasPromedio;
+  const ha = diaHabitual(a.semana);
+  const hb = diaHabitual(b.semana);
+  return respuesta({
+    tipo: 'comparar',
+    titulo: `${a.nombre} y ${b.nombre}`,
+    parrafos: [
+      `En ${periodo.etiqueta}, ${a.nombre} lleva ${fN(aa.reses)} reses y ${b.nombre} ${fN(bb.reses)}.`,
+      `El almacenamiento promedio es ${fD(da)} días para el primero y ${fD(db)} para el segundo. ${ha ? `${a.nombre} sale sobre todo el ${ha.nombre}.` : ''} ${hb ? `${b.nombre} sale sobre todo el ${hb.nombre}.` : ''}`,
+    ],
+    columnas: ['', a.nombre, b.nombre],
+    filas: [
+      ['Reses', fN(aa.reses), fN(bb.reses)],
+      ['Peso en pie', fKg(aa.kgPie), fKg(bb.kgPie)],
+      ['Días en cava', fD(da), fD(db)],
+      ['Medias despachadas', fN(periodo.etiqueta === '2026' ? a.despachadas : aa.yaDespachadas), fN(periodo.etiqueta === '2026' ? b.despachadas : bb.yaDespachadas)],
+      ['Aún en cava', fN(periodo.etiqueta === '2026' ? a.enCava : aa.enCava), fN(periodo.etiqueta === '2026' ? b.enCava : bb.enCava)],
+      ['Día habitual de salida', ha?.nombre || '—', hb?.nombre || '—'],
+    ],
+    sugerencias: [
+      `Si hoy se sacrifican ${fN(a.promedioDia)} reses de ${a.nombre}, ¿cuándo se despachan?`,
+      `¿Cómo se ha comportado ${b.nombre}?`,
+    ],
+  });
+}
+
+function inventario(estudio) {
+  const lista = estudio.inventario.clientes.slice(0, 12);
+  return respuesta({
+    tipo: 'inventario',
+    titulo: 'Almacenamiento actual en cava',
+    parrafos: [
+      `Ahora hay ${fN(estudio.inventario.medias)} medias canal (canal 1 y canal 2) con ingreso a cava y sin salida. Es el inventario abierto, no solo lo sacrificado hoy.`,
+      `De lo sacrificado en 2026, ${fN(estudio.planta.enCavaCohorte)} medias siguen sin despachar. El promedio de lo que ya salió este año es ${fD(estudio.planta.diasPromedio)} días en frío.`,
+    ],
+    cifras: [
+      { etiqueta: 'Medias en cava ahora', valor: fN(estudio.inventario.medias), tono: 'amar' },
+      { etiqueta: 'De la faena 2026, aún en cava', valor: fN(estudio.planta.enCavaCohorte), tono: 'rojo' },
+      { etiqueta: 'Días promedio 2026', valor: fD(estudio.planta.diasPromedio), tono: 'verde' },
+    ],
+    columnas: ['Cliente', 'Medias en cava'],
+    filas: lista.map((c) => [c.nombre, fN(c.medias)]),
+    sugerencias: lista[0] ? [`¿Cómo se ha comportado ${lista[0].nombre}?`, '¿Cómo se puede bajar los días de almacenamiento?'] : [],
+  });
+}
+
+function plan(estudio, periodo) {
+  if (!estudio.planDisponible) {
+    return respuesta({
+      tipo: 'plan',
+      titulo: 'Plan de faena no disponible',
+      parrafos: ['No se pudo leer el plan de faena en esta consulta. El sacrificio, la cava y el despacho sí están en el estudio.'],
+    });
+  }
+  const planta = sumarPlanta(estudio, periodo.desde, periodo.hasta);
+  const diasPlan = estudio.dias.filter((d) => d.dia >= periodo.desde && d.dia <= periodo.hasta && (d.programadas || d.reses));
+  const recientes = diasPlan.filter((d) => d.programadas >= 50);
+  const promedioPlan = recientes.length ? recientes.reduce((s, d) => s + d.programadas, 0) / recientes.length : 0;
+  const dePlan = planta.reses - (planta.emergencias || 0);
+  const dif = dePlan - planta.programadas;
+  const cuandoPlan = /^(hoy|ayer)/.test(periodo.etiqueta)
+    ? periodo.etiqueta.charAt(0).toUpperCase() + periodo.etiqueta.slice(1)
+    : `En ${periodo.etiqueta}`;
+  const parrafos = [
+    `${cuandoPlan} el plan cerrado suma ${fN(planta.programadas)} reses y se sacrificaron ${fN(planta.reses)}.`,
+    planta.programadas
+      ? `Sin contar la emergencia, la diferencia es ${dif === 0 ? 'cero' : dif > 0 ? `${fN(dif)} reses de plan por encima de lo programado` : `${fN(Math.abs(dif))} reses de plan por debajo de lo programado`}.`
+      : 'No hay plan cerrado en ese periodo.',
+  ];
+  const avisoEmergencia = textoEmergencia(planta);
+  if (avisoEmergencia) parrafos.push(avisoEmergencia);
+  const hoy = estudio.dias.find((d) => d.dia === estudio.hoy);
+  if (hoy && periodo.desde <= estudio.hoy && periodo.hasta >= estudio.hoy && promedioPlan && hoy.programadas < promedioPlan) {
+    parrafos.push(`En los días de 2026 con plan cerrado de al menos 50 reses, el promedio programado es ${fN(Math.round(promedioPlan))}. Hoy el plan cerrado tiene ${fN(hoy.programadas)}. El dato no dice si todavía falta por cerrar programación.`);
+  }
+  const cola = [...diasPlan].reverse().slice(0, 10).reverse();
+  return respuesta({
+    tipo: 'plan',
+    titulo: `Plan de faena · ${periodo.etiqueta}`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Programadas', valor: fN(planta.programadas), tono: 'amar' },
+      { etiqueta: 'Sacrificadas', valor: fN(planta.reses), tono: 'rojo' },
+      dif < 0
+        ? { etiqueta: 'Pendiente del plan', valor: fN(Math.abs(dif)), tono: 'rojo' }
+        : { etiqueta: dif > 0 ? 'Sobre el plan' : 'Diferencia del plan', valor: fN(dif), tono: dif > 0 ? 'verde' : 'neutro' },
+    ],
+    columnas: ['Día', 'Programadas', 'Sacrificadas', 'Salidas de cava'],
+    filas: cola.map((d) => [fechaCorta(d.dia), fN(d.programadas), fN(d.reses), fN(d.salidas)]),
+    sugerencias: [
+      'Si hoy se sacrifica lo programado, ¿cómo queda el almacenamiento?',
+      '¿Cómo va la operación de hoy?',
+    ],
+    recomendacion: recomendacionPlan(planta),
+  });
+}
+
+function mejorar(estudio, periodo) {
+  const diasPlanta = estudio.planta.diasPromedio || 0;
+  const candidatos = estudio.clientes
+    .filter((c) => c.reses >= 100 && c.diasPromedio != null && c.diasPromedio > diasPlanta)
+    .sort((a, b) => (b.diasPromedio - diasPlanta) * b.despachadas - (a.diasPromedio - diasPlanta) * a.despachadas)
+    .slice(0, 8);
+  const ahorroMedia = candidatos.reduce((s, c) => s + (c.diasPromedio - diasPlanta) * c.despachadas, 0);
+  const ahorroUnDia = estudio.clientes
+    .filter((c) => c.diasPromedio != null && c.diasPromedio > 1 && c.despachadas > 0)
+    .reduce((s, c) => s + (c.diasPromedio - 1) * c.despachadas, 0);
+  const habitual = diaHabitual(estudio.planta.semana);
+  return respuesta({
+    tipo: 'mejora',
+    titulo: 'Dónde se pueden bajar los días de almacenamiento',
+    parrafos: [
+      `En 2026 el frío promedio de la planta es ${fD(diasPlanta)} días. ${habitual ? `El día con más salidas registradas es el ${habitual.nombre} (${fN(habitual.salidas)} medias).` : ''} La cuenta usa medias canal que ya salieron de cava.`,
+      `Sobre lo ya despachado, no sobre un lote futuro: si los clientes de la tabla hubieran estado ${fD(diasPlanta)} días en vez de su promedio, la ocupación habría sido ${fN(Math.round(ahorroMedia))} días-media menor. Si todo lo ya despachado hubiera salido al mínimo de 1 día, la diferencia sería ${fN(Math.round(ahorroUnDia))} días-media.`,
+      `${textoMinimoCava()} La forma de acercar la faena a esa salida es sacrificar cada cliente con la anticipación de sus propios días de frío, apuntando a su día habitual de salida.`,
+    ],
+    columnas: ['Cliente', 'Días', 'Reses', 'Día de salida', 'Días-media sobre el promedio'],
+    filas: candidatos.map((c) => {
+      const dia = diaHabitual(c.semana);
+      const extra = Math.round((c.diasPromedio - diasPlanta) * c.despachadas);
+      return [c.nombre, fD(c.diasPromedio), fN(c.reses), dia?.nombre || '—', fN(extra)];
+    }),
+    sugerencias: candidatos[0]
+      ? [`¿Cómo se ha comportado ${candidatos[0].nombre}?`, `Si ${candidatos[0].nombre} se despacha al día siguiente, ¿cuánto frío se ahorra?`]
+      : [],
+    nota: 'Los días-media salen de multiplicar las medias ya despachadas por la diferencia de días. No es un pronóstico.',
+    recomendacion: candidatos[0]
+      ? `El mayor exceso registrado frente al promedio de la planta es ${candidatos[0].nombre}: ${fD(candidatos[0].diasPromedio)} días y ${fN(Math.round((candidatos[0].diasPromedio - diasPlanta) * candidatos[0].despachadas))} días-media por encima, en ${fN(candidatos[0].despachadas)} medias ya despachadas.`
+      : '',
+  });
+}
+
+function simular({ estudio, periodo, encontrados, objetivo, cantidad, texto }) {
+  const t = normalizar(texto);
+  if (/\b(lo programado|el plan|la programacion)\b/.test(t)) {
+    const hoy = estudio.dias.find((d) => d.dia === (periodo.desde === periodo.hasta ? periodo.desde : estudio.hoy));
+    const programadas = hoy?.programadas || 0;
+    if (!programadas) {
+      return respuesta({
+        tipo: 'simulacion',
+        titulo: 'No hay un plan cerrado para proyectar',
+        parrafos: ['Ese día no tiene reses en el plan de faena cerrado, así que la proyección usa el ritmo observado y no una programación.'],
+        sugerencias: ['¿Cómo va el plan de esta semana?', 'Si hoy se sacrifican 400 reses, ¿cuándo se despachan?'],
+      });
+    }
+    return proyectar({
+      estudio,
+      cliente: encontrados[0]?.puntaje >= 70 ? encontrados[0].cliente : null,
+      reses: programadas,
+      unidad: 'reses',
+      objetivo,
+      origen: `el plan cerrado del ${fechaCorta(hoy.dia)} (${fN(programadas)} reses)`,
+    });
+  }
+
+  const cliente = encontrados[0]?.puntaje >= 70 ? encontrados[0].cliente : null;
+  let reses = null;
+  let unidad = 'reses';
+  let origen = 'el ritmo de 2026';
+  if (cantidad?.unidad === 'medias') {
+    unidad = 'medias';
+    reses = cantidad.cantidad;
+    origen = `${fN(cantidad.cantidad)} medias canal`;
+  } else if (cantidad?.unidad === 'reses') {
+    reses = cantidad.cantidad;
+    origen = `${fN(cantidad.cantidad)} reses`;
+  } else if (cliente) {
+    reses = cliente.promedioDia || 0;
+    origen = `un día típico de ${cliente.nombre} (${fN(reses)} reses)`;
+  } else {
+    const activos = estudio.planta.diasConFaena || 1;
+    reses = Math.round(estudio.planta.reses / activos);
+    origen = `un día típico de la planta (${fN(reses)} reses)`;
+  }
+  if (!reses) {
+    return respuesta({
+      tipo: 'simulacion',
+      titulo: 'Falta la cantidad a proyectar',
+      parrafos: ['Indica cuántas reses se sacrificarían, o el cliente para usar su día típico.'],
+      sugerencias: ['Si hoy se sacrifican 400 reses, ¿cuándo se despachan?'],
+    });
+  }
+  return proyectar({ estudio, cliente, reses, unidad, objetivo, origen });
+}
+
+function proyectar({ estudio, cliente, reses, unidad, objetivo, origen }) {
+  const base = cliente || null;
+  const diasHist = base?.diasPromedio ?? estudio.planta.diasPromedio ?? 0;
+  const ratio = base && base.reses ? base.medias / base.reses : (estudio.planta.reses ? estudio.planta.medias / estudio.planta.reses : 2);
+  const medias = unidad === 'medias' ? reses : Math.round(reses * (ratio || 2));
+  const resesRef = unidad === 'medias' ? Math.round(medias / (ratio || 2)) : reses;
+  const salidaHist = sumarDias(estudio.hoy, diasDeSalida(diasHist));
+  const ocupacionHist = medias * diasHist;
+  const parrafos = [
+    `La cuenta usa ${origen}${base ? ` y el promedio observado de ${base.nombre.replace(/\.$/, '')}` : ' y el promedio observado de la planta'}: ${fD(diasHist)} días en cava. Aplicado a una faena de hoy, con ese promedio redondeado y con mínimo de 1 día, la salida cae el ${fechaLarga(salidaHist)}.`,
+    `${textoMinimoCava()} La relación observada es ${fD(ratio || 2)} medias por res, así que el escenario son ${fN(medias)} medias. A ${fD(diasHist)} días ocupan ${fN(Math.round(ocupacionHist))} días-media. No es un despacho ya programado.`,
+  ];
+  const filas = [[
+    'Como viene la operación',
+    fD(diasHist),
+    fN(medias),
+    fN(Math.round(ocupacionHist)),
+    fechaCorta(salidaHist),
+  ]];
+  const cifras = [
+    { etiqueta: 'Reses del escenario', valor: fN(resesRef), tono: 'rojo' },
+    { etiqueta: 'Días de frío observados', valor: fD(diasHist), tono: 'amar' },
+    { etiqueta: 'Salida estimada', valor: fechaCorta(salidaHist), tono: 'verde' },
+    { etiqueta: 'Días-media de frío', valor: fN(Math.round(ocupacionHist)), tono: 'neutro' },
+  ];
+  if (objetivo != null && (objetivo < MIN_DIAS_CAVA || Math.abs(objetivo - diasHist) > 0.05)) {
+    const aplicable = Math.max(MIN_DIAS_CAVA, objetivo);
+    const salidaNueva = sumarDias(estudio.hoy, diasDeSalida(aplicable));
+    const ocupacionNueva = medias * aplicable;
+    const diferencia = ocupacionHist - ocupacionNueva;
+    filas.push([
+      aplicable === 1 ? 'Despacho la noche del día siguiente' : `Despacho a los ${aplicable} días`,
+      fD(aplicable),
+      fN(medias),
+      fN(Math.round(ocupacionNueva)),
+      fechaCorta(salidaNueva),
+    ]);
+    if (objetivo < MIN_DIAS_CAVA) {
+      parrafos.push(`Ese escenario pedía salir el mismo día, y la operación no lo permite. ${textoMinimoCava()} Con esa salida, el frío queda en ${fN(Math.round(ocupacionNueva))} días-media${diferencia > 0 ? `, ${fN(Math.round(diferencia))} menos que el ritmo actual` : ''}, alrededor del ${fechaLarga(salidaNueva)}.`);
+    } else if (diferencia > 0) {
+      parrafos.push(`Si el despacho se hace en ${aplicable === 1 ? 'la noche del día siguiente' : `${fD(aplicable)} días`}, el frío baja a ${fN(Math.round(ocupacionNueva))} días-media. Son ${fN(Math.round(diferencia))} días-media menos que el ritmo actual, y la salida quedaría alrededor del ${fechaLarga(salidaNueva)}.`);
+    } else {
+      parrafos.push(`Ese plazo es más largo que el ritmo observado, así que el almacenamiento sube a ${fN(Math.round(ocupacionNueva))} días-media.`);
+    }
+  }
+  const nombre = base?.nombre;
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: nombre ? `Proyección · ${nombre}` : 'Proyección de la operación',
+    parrafos,
+    cifras,
+    columnas: ['Escenario', 'Días de frío', 'Medias', 'Días-media', 'Salida'],
+    filas,
+    sugerencias: nombre
+      ? [`¿Cómo se ha comportado ${nombre}?`, `Si ${nombre} se despacha al día siguiente, ¿cuánto frío se ahorra?`]
+      : ['¿Qué clientes tienen más días de almacenamiento?', '¿Cómo va la operación de hoy?'],
+    nota: base && base.reses < 30 ? 'Este cliente tiene poco volumen en 2026: el promedio de días puede moverse con pocos lotes.' : '',
+  });
+}
