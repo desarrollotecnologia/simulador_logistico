@@ -2,6 +2,7 @@ const nf = new Intl.NumberFormat('es-CO');
 const nf1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const TITULOS = {
   operacion: ['Operación', 'Sacrificio, almacenamiento y despacho de 2026'],
+  cavas: ['Cavas', 'Inventario real y lo que se puede despachar mañana'],
   clientes: ['Clientes', 'Cómo se movió cada cliente en sacrificio, frío y despacho'],
   preguntar: ['Preguntar', 'Consulta la operación, adjunta archivos o proyecta'],
 };
@@ -18,6 +19,8 @@ const state = {
   filtro: '',
   chat: [],
   actualizado: null,
+  cavaModo: 'ahora',
+  cavaReses: null,
 };
 let pollTimer = null;
 
@@ -31,6 +34,11 @@ function fD(n) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   return nf1.format(Number(n));
 }
+function fRes(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v - Math.round(v)) < 0.05) return fN(v);
+  return nf1.format(v);
+}
 function fKg(n) {
   const v = Number(n) || 0;
   if (Math.abs(v) >= 1000) return `${nf1.format(v / 1000)} t`;
@@ -42,9 +50,34 @@ function fechaCorta(iso) {
   const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   return `${Number(d)} ${meses[Number(m) - 1]} ${y}`;
 }
+function panelEspacio(e) {
+  const esp = e.espacio;
+  if (!esp) return '';
+  const avisos = (esp.avisar || []).slice(0, 6).map((c) => `<tr><td>${esc(c.nombre)}</td><td class="num">${fN(c.medias)}</td><td>${esc(fechaCorta(c.desde))}</td><td class="num">${c.programadasHoy ? fN(c.programadasHoy) : '—'}</td></tr>`).join('');
+  const dias = (esp.semana || []).map((d) => `<tr><td>${esc(fechaCorta(d.fecha))}</td><td class="num">${d.plan ? fN(d.plan) : '—'}</td><td class="num">${fRes(d.sale)}</td><td class="num">${fN(d.caben)}</td></tr>`).join('');
+  return `<section class="panel">
+    <h2>Espacio que se puede contar</h2>
+    <p class="nota-inline">Hay ${fRes(esp.ocupadas)} canales en las cavas operativas. Lo registrado para salir hoy son ${fN(esp.programadoMedias)} medias (${fRes(esp.programadoCanales)} canales). ${esc(esp.desposte?.motivo || '')} Si sale lo registrado, quedan ${fRes(esp.quedan)} ocupados y caben ${fN(esp.caben)} reses. Si no sale, caben ${fN(esp.cabenSinSalida)}. Lo que ya cumplió el día mínimo no se cuenta como espacio hasta que esté programado o pase a desposte.</p>
+    <div class="grid-2">
+      <div class="tabla-wrap">
+        <table>
+          <thead><tr><th>Cliente a avisar</th><th class="num">Medias</th><th>Desde</th><th class="num">Programadas hoy</th></tr></thead>
+          <tbody>${avisos}</tbody>
+        </table>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead><tr><th>Día</th><th class="num">Plan</th><th class="num">Sale</th><th class="num">Caben</th></tr></thead>
+          <tbody>${dias}</tbody>
+        </table>
+      </div>
+    </div>
+  </section>`;
+}
+
 function panelCapacidad(cap) {
   if (!cap) return '';
-  const uso = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'No cuenta' };
+  const uso = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
   return `<section class="panel">
     <h2>Capacidad de canales</h2>
     <div class="tabla-wrap">
@@ -78,7 +111,11 @@ function sugerenciaHoy(e) {
   } else {
     texto = `Hay ${fN(-faltan)} reses del plan sacrificadas por encima de las ${fN(hoy.programadas)} programadas hoy.`;
   }
-  return `<p class="recomendacion"><strong>Sugerencia de operación</strong>${esc(texto)} El número sale del plan cerrado y de lo ya insensibilizado. No incluye un ritmo de línea ni una hora de cierre.</p>`;
+  const esp = e.espacio;
+  const salida = esp
+    ? ` Con lo programado para salir hoy, ${fN(esp.programadoMedias)} medias, caben ${fN(esp.caben)} reses. Si esa salida no se hace, caben ${fN(esp.cabenSinSalida)}.`
+    : '';
+  return `<p class="recomendacion"><strong>Sugerencia de operación</strong>${esc(texto + salida)} El número sale del plan cerrado, de lo ya insensibilizado y del inventario abierto. No incluye un ritmo de línea ni una hora de cierre.</p>`;
 }
 
 function diaHabitual(semana) {
@@ -92,6 +129,25 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
   btn.addEventListener('click', () => irVista(btn.dataset.vista));
 });
 $('btn-actualizar').addEventListener('click', actualizar);
+$('vista-cavas').addEventListener('click', (ev) => {
+  const modo = ev.target.closest('[data-cava-modo]');
+  if (modo) {
+    state.cavaModo = modo.dataset.cavaModo;
+    renderCavas();
+    return;
+  }
+  const dia = ev.target.closest('[data-cava-reses]');
+  if (!dia) return;
+  state.cavaReses = dia.dataset.cavaReses;
+  state.cavaModo = dia.dataset.cavaModo || 'entran';
+  renderCavas();
+});
+$('vista-cavas').addEventListener('change', (ev) => {
+  if (ev.target.id !== 'cava-reses') return;
+  state.cavaReses = ev.target.value;
+  if (state.cavaModo === 'ahora') state.cavaModo = 'entran';
+  renderCavas();
+});
 $('chat-archivo').addEventListener('change', () => {
   const file = $('chat-archivo').files[0];
   $('archivo-nombre').textContent = file ? file.name : '';
@@ -199,6 +255,7 @@ async function actualizar() {
 function render() {
   renderOperacion();
   renderClientes();
+  if (document.activeElement?.id !== 'cava-reses') renderCavas();
 }
 
 function cargaHtml() {
@@ -207,6 +264,178 @@ function cargaHtml() {
     return `<div class="empty"><strong>No se pudo leer SIRT.</strong><br>${esc(state.error)}</div>`;
   }
   return `<div class="cargando"><strong>${esc(state.fase)}</strong><br>La primera lectura de 2026 tarda un momento. Los tres flujos quedan listos para consultar.</div>`;
+}
+
+function resesSugeridas(e) {
+  const hoy = (e.dias || []).find((d) => d.dia === e.hoy);
+  const tipico = e.capacidad?.diaTipico || 0;
+  if (!hoy) return tipico;
+  const faltan = (hoy.programadas || 0) - Math.max(0, (hoy.reses || 0) - (hoy.emergencias || 0));
+  if (faltan > 0) return faltan;
+  if (hoy.reses > 0) return hoy.reses;
+  return tipico;
+}
+
+function resesElegidas(e) {
+  if (state.cavaReses == null || state.cavaReses === '') return resesSugeridas(e);
+  const n = Number(state.cavaReses);
+  return Number.isFinite(n) && n >= 0 ? n : resesSugeridas(e);
+}
+
+function acomodar(reses, cavas) {
+  let resto = Math.max(0, Number(reses) || 0);
+  const puestos = (cavas || []).map((c) => ({ ...c, usadas: 0 }));
+  for (const uso of ['operativa', 'contingencia']) {
+    for (const p of puestos) {
+      if (p.uso !== uso) continue;
+      const toma = Math.min(p.canales, resto);
+      p.usadas = toma;
+      resto -= toma;
+    }
+  }
+  const enOperativa = puestos.filter((p) => p.uso === 'operativa').reduce((s, p) => s + p.usadas, 0);
+  const enOreo = puestos.filter((p) => p.uso === 'contingencia').reduce((s, p) => s + p.usadas, 0);
+  return { puestos, sinCupo: resto, enOperativa, enOreo };
+}
+
+function salasReales(cap, inv) {
+  const porClave = new Map((inv?.salas || []).map((s) => [s.clave, s]));
+  return (cap.cavas || []).map((c) => {
+    const real = porClave.get(c.nombre) || { medias: 0, puedenSalir: 0, seQuedan: 0 };
+    return {
+      ...c,
+      medias: real.medias || 0,
+      usadas: (real.medias || 0) / 2,
+      puedenSalir: (real.puedenSalir || 0) / 2,
+      seQuedan: (real.seQuedan || 0) / 2,
+    };
+  });
+}
+
+function tarjetaCava(c, modo) {
+  const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
+  const sobre = c.uso !== 'excluida' && c.usadas > c.canales + 0.05;
+  const pct = c.canales ? Math.min(100, (c.usadas / c.canales) * 100) : 0;
+  const libre = c.canales - c.usadas;
+  let cifra = fRes(c.usadas);
+  let pie = `${fRes(c.usadas)} de ${fN(c.canales)} · ${libre >= 0 ? `libres ${fRes(libre)}` : `pasa ${fRes(-libre)}`}`;
+  if (c.uso === 'excluida') {
+    cifra = fRes(c.usadas);
+    pie = `${fN(c.medias)} medias para mover y ordenar el despacho`;
+  }
+  if (modo === 'manana') {
+    cifra = fRes(c.puedenSalir);
+    pie = c.uso === 'excluida'
+      ? `${fRes(c.puedenSalir)} pueden salir · ${fN(c.medias)} medias en movimiento`
+      : `${fRes(c.puedenSalir)} pueden salir esta noche · se quedan ${fRes(c.seQuedan)}`;
+  }
+  return `<article class="cava-sala ${esc(c.uso)}${sobre ? ' sobre' : ''}">
+    <header><strong>${esc(c.nombre)}</strong><span>${esc(usoTxt[c.uso] || c.uso)}</span></header>
+    <div class="cava-camara">
+      <div class="cava-nivel${sobre ? ' sobre' : ''}" style="height:${pct.toFixed(1)}%"></div>
+      <div class="cava-cifra">${cifra}</div>
+    </div>
+    <footer>${pie}</footer>
+  </article>`;
+}
+
+function renderCavas() {
+  const root = $('vista-cavas');
+  const e = state.estudio;
+  if (!e) { root.innerHTML = cargaHtml(); return; }
+  const cap = e.capacidad;
+  if (!cap) { root.innerHTML = '<div class="empty">La capacidad de las cavas todavía no está en el estudio.</div>'; return; }
+  const inv = e.inventario || {};
+  const real = Boolean(inv.salas);
+  const m = inv.manana;
+  const elegidas = resesElegidas(e);
+  const dias = cap.dias;
+  const modo = state.cavaModo;
+  let explicacion = '';
+  let kpis = '';
+  let salas = '';
+  let extra = '';
+  if ((modo === 'ahora' || modo === 'manana') && real) {
+    const puestos = salasReales(cap, inv);
+    salas = puestos.map((c) => tarjetaCava(c, modo)).join('');
+    if (modo === 'manana' && m) {
+      const ocupan = m.amanecenCanales + (m.planMananaCerrado ? m.planManana : 0);
+      const libre = cap.operativa - ocupan;
+      explicacion = `Esta noche se pueden despachar ${fN(inv.puedenSalirOperativas)} medias de las cavas operativas y ${fN(inv.puedenSalirMovimiento)} de Cava 7: lo sacrificado hasta el ${fechaCorta(m.ayer)}. Si esa salida se hace, mañana ${fechaCorta(m.fecha)} amanecen ${fRes(m.amanecenCanales)} canales de lo sacrificado hoy.`;
+      if (m.planMananaCerrado) {
+        explicacion += ` El plan de mañana son ${fN(m.planManana)} reses: entran ese día y salen como pronto la noche del ${fechaCorta(m.nocheSiguiente)}. Con la salida de esta noche, la ocupación quedaría en ${fRes(ocupan)} canales y ${libre >= 0 ? `sobran ${fRes(libre)}` : `faltan ${fRes(-libre)}`} frente a ${fN(cap.operativa)}.`;
+      } else {
+        explicacion += ' El plan cerrado de mañana todavía no está en los datos.';
+      }
+      if (m.faltanPlanHoy > 0) explicacion += ` El plan de hoy todavía tiene ${fN(m.faltanPlanHoy)} reses por sacrificar; si se faenan hoy, tampoco salen esta noche.`;
+      kpis = `
+        <article class="kpi verde"><div class="kpi-l">Pueden salir esta noche</div><div class="kpi-n">${fRes(m.puedenSalirCanales)}</div><div class="kpi-s">${fN(m.puedenSalirMedias)} medias, operativas y Cava 7</div></article>
+        <article class="kpi amar"><div class="kpi-l">En operativas ahora</div><div class="kpi-n">${fRes(inv.operativasCanales)}</div><div class="kpi-s">${fN(inv.operativasMedias)} medias</div></article>
+        <article class="kpi neutro"><div class="kpi-l">Amanecen si sale</div><div class="kpi-n">${fRes(m.amanecenCanales)}</div><div class="kpi-s">lo sacrificado hoy, sale mañana en la noche</div></article>
+        <article class="kpi ${m.planMananaCerrado ? 'verde' : 'neutro'}"><div class="kpi-l">Plan de mañana</div><div class="kpi-n">${m.planMananaCerrado ? fN(m.planManana) : '—'}</div><div class="kpi-s">${m.planMananaCerrado ? 'reses del plan cerrado' : 'todavía no hay plan cerrado'}</div></article>`;
+    } else {
+      explicacion = `Esto es el inventario abierto: ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fRes(inv.operativasCanales)} canales. Cava 7 tiene ${fN(inv.movimientoMedias)} medias para mover y ordenar el despacho, y no entra en las ${fN(cap.operativa)} de capacidad.`;
+      const libre = cap.operativa - inv.operativasCanales;
+      kpis = `
+        <article class="kpi verde"><div class="kpi-l">En operativas</div><div class="kpi-n">${fRes(inv.operativasCanales)}</div><div class="kpi-s">${fN(inv.operativasMedias)} medias · de ${fN(cap.operativa)}</div></article>
+        <article class="kpi amar"><div class="kpi-l">Libres en el total</div><div class="kpi-n">${fRes(libre)}</div><div class="kpi-s">${libre >= 0 ? 'canales operativos sin ocupar' : 'canales por encima del total operativo'}</div></article>
+        <article class="kpi neutro"><div class="kpi-l">Cava 7</div><div class="kpi-n">${fRes(inv.movimientoCanales)}</div><div class="kpi-s">${fN(inv.movimientoMedias)} medias para ordenar el despacho</div></article>
+        <article class="kpi neutro"><div class="kpi-l">Oreo</div><div class="kpi-n">${fRes(inv.contingenciaCanales)}</div><div class="kpi-s">contingencia de ${fN(cap.contingencia)}</div></article>`;
+    }
+  } else if (modo === 'ahora' || modo === 'manana') {
+    explicacion = 'El estudio se está actualizando con la cava en la que está cada media.';
+    salas = '';
+  } else {
+    const canalesCalc = modo === 'permanecen' && dias ? elegidas * dias : elegidas;
+    let explicacion = `Este cálculo no es el inventario de hoy. Acomoda ${fRes(elegidas)} reses, que son ${fRes(elegidas)} canales y ${fN(elegidas * 2)} medias, como si las cavas empezaran vacías.`;
+    if (modo === 'permanecen' && dias) {
+      explicacion = `${fRes(elegidas)} reses al día son ${fN(elegidas * 2)} medias. Por ${fD(dias)} días de frío ocupan ${fRes(canalesCalc)} canales a la vez. No son ${fRes(canalesCalc)} reses.`;
+    }
+    const puesto = acomodar(canalesCalc, cap.cavas);
+    const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
+    salas = puesto.puestos.map((c) => {
+      const pct = c.canales ? Math.min(100, (c.usadas / c.canales) * 100) : 0;
+      const libre = Math.max(0, c.canales - c.usadas);
+      return `<article class="cava-sala ${esc(c.uso)}">
+        <header><strong>${esc(c.nombre)}</strong><span>${esc(usoTxt[c.uso] || c.uso)}</span></header>
+        <div class="cava-camara"><div class="cava-nivel" style="height:${pct.toFixed(1)}%"></div><div class="cava-cifra">${c.uso === 'excluida' ? '0' : fRes(c.usadas)}</div></div>
+        <footer>${c.uso === 'excluida' ? 'No recibe este cálculo: ordena el despacho' : `${fRes(c.usadas)} de ${fN(c.canales)} · libres ${fRes(libre)}`}</footer>
+      </article>`;
+    }).join('');
+    kpis = `
+      <article class="kpi verde"><div class="kpi-l">${modo === 'permanecen' ? 'Canales a la vez' : 'Reses'}</div><div class="kpi-n">${fRes(modo === 'permanecen' ? canalesCalc : elegidas)}</div><div class="kpi-s">${modo === 'permanecen' ? `${fRes(elegidas)} reses × ${fD(dias)} días` : `${fN(elegidas * 2)} medias · 1 canal = 1 res`}</div></article>
+      <article class="kpi verde"><div class="kpi-l">En operativas</div><div class="kpi-n">${fRes(puesto.enOperativa)}</div><div class="kpi-s">de ${fN(cap.operativa)} canales</div></article>
+      <article class="kpi amar"><div class="kpi-l">En Oreo</div><div class="kpi-n">${fRes(puesto.enOreo)}</div><div class="kpi-s">contingencia de ${fN(cap.contingencia)}</div></article>
+      <article class="kpi ${puesto.sinCupo > 0 ? 'rojo' : 'neutro'}"><div class="kpi-l">Sin cupo</div><div class="kpi-n">${fRes(puesto.sinCupo)}</div><div class="kpi-s">por encima de operativa y Oreo</div></article>`;
+    const diasRecientes = (e.dias || []).filter((d) => d.dia <= e.hoy).slice(-8).reverse();
+    extra = `<div class="cava-dias">
+      <button class="chip" type="button" data-cava-reses="${e.capacidad.diaTipico || 0}" data-cava-modo="entran">Día típico · ${fN(e.capacidad.diaTipico || 0)} reses</button>
+      <button class="chip" type="button" data-cava-reses="${resesSugeridas(e)}" data-cava-modo="entran">Hoy · ${fN(resesSugeridas(e))} reses</button>
+      ${diasRecientes.map((d) => {
+        const etiqueta = d.reses > 0 ? `${fN(d.reses)} reses` : `plan ${fN(d.programadas || 0)}`;
+        const valor = d.reses > 0 ? d.reses : (d.programadas || 0);
+        return `<button class="chip" type="button" data-cava-reses="${valor}" data-cava-modo="entran">${esc(fechaCorta(d.dia))} · ${etiqueta}</button>`;
+      }).join('')}
+    </div>`;
+  }
+  const valorInput = state.cavaReses == null ? String(resesSugeridas(e)) : state.cavaReses;
+  const pideNumero = modo === 'entran' || modo === 'permanecen';
+  root.innerHTML = `
+    <div class="cava-controles">
+      <button class="btn-ghost ${modo === 'ahora' ? 'is-on' : ''}" type="button" data-cava-modo="ahora">Lo que hay ahora</button>
+      <button class="btn-ghost ${modo === 'manana' ? 'is-on' : ''}" type="button" data-cava-modo="manana">Día de mañana</button>
+      <button class="btn-ghost ${modo === 'entran' ? 'is-on' : ''}" type="button" data-cava-modo="entran">Si entran estas reses</button>
+      <button class="btn-ghost ${modo === 'permanecen' ? 'is-on' : ''}" type="button" data-cava-modo="permanecen" ${dias ? '' : 'disabled'}>Si permanecen ${dias ? fD(dias) : 'el frío'} días</button>
+      ${pideNumero ? `<label class="cava-campo"><span>Reses</span><input id="cava-reses" type="number" min="0" step="1" value="${esc(valorInput)}"></label>` : ''}
+    </div>
+    <p class="nota">${esc(explicacion)}</p>
+    <div class="kpis">${kpis}</div>
+    <section class="panel" style="margin-top:1rem">
+      <h2>${modo === 'manana' ? 'Lo que puede salir esta noche, por cava' : modo === 'ahora' ? 'Inventario por cava' : 'Cálculo de cupo'}</h2>
+      <div class="cava-mapa">${salas}</div>
+      ${extra}
+    </section>
+    ${modo === 'ahora' ? panelEspacio(e) : ''}`;
 }
 
 function renderOperacion() {
@@ -226,10 +455,11 @@ function renderOperacion() {
       <article class="kpi rojo"><div class="kpi-l">Sacrificio</div><div class="kpi-n">${fN(p.reses)}</div><div class="kpi-s">reses en 2026 · ${fKg(p.kgPie)} en pie</div></article>
       <article class="kpi amar"><div class="kpi-l">Almacenamiento</div><div class="kpi-n">${fD(p.diasPromedio)}</div><div class="kpi-s">días promedio en cava de lo ya despachado</div></article>
       <article class="kpi verde"><div class="kpi-l">Despacho</div><div class="kpi-n">${fN(p.despachadas)}</div><div class="kpi-s">medias canal que ya salieron de la faena 2026</div></article>
-      <article class="kpi neutro"><div class="kpi-l">En cava ahora</div><div class="kpi-n">${fN(e.inventario.medias)}</div><div class="kpi-s">${fN(p.enCavaCohorte)} son de lo sacrificado este año</div></article>
+      <article class="kpi neutro"><div class="kpi-l">En cava ahora</div><div class="kpi-n">${fRes(e.inventario.operativasCanales ?? (e.inventario.medias || 0) / 2)}</div><div class="kpi-s">${e.inventario.operativasMedias != null ? `${fN(e.inventario.operativasMedias)} medias en operativas · ${fN(e.inventario.movimientoMedias || 0)} en Cava 7` : `${fN(e.inventario.medias)} medias`}</div></article>
     </div>
     <p class="nota">Lo que se sacrifica hoy no es lo que se despacha hoy. Una canal permanece como mínimo un día en cava y lo más pronto sale es la noche del día siguiente. El frío de lo ya despachado en 2026 promedia ${fD(p.diasPromedio)} días, así que una salida de esta fecha corresponde a la faena de ${fN(Math.max(1, Math.round(p.diasPromedio || 0)))} días atrás, que es ese promedio redondeado. El día con más salidas registradas es el ${esc(diaHabitual(p.semana))}.</p>
     ${sugerenciaHoy(e)}
+    ${panelEspacio(e)}
     ${panelCapacidad(e.capacidad)}
     <div class="grid-2">
       <section class="panel con-tips">

@@ -548,6 +548,84 @@ tr.hoy:hover td { background: #fecaca; }
   color: var(--gris);
 }
 .archivo-nombre:empty { display: none; }
+.cava-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: flex-end;
+  margin-bottom: 1rem;
+}
+.cava-controles .btn-ghost.is-on {
+  background: var(--verde);
+  color: white;
+  border-color: var(--verde);
+}
+.cava-campo { display: flex; flex-direction: column; gap: 0.3rem; min-width: 140px; }
+.cava-campo span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gris);
+}
+.cava-campo input {
+  height: 40px;
+  border-radius: 12px;
+  border: 1.5px solid var(--verde-c);
+  padding: 0 0.8rem;
+  font-weight: 700;
+  color: var(--texto);
+}
+.cava-campo input:focus { border-color: var(--verde); box-shadow: 0 0 0 3px rgba(26, 122, 66, 0.12); outline: none; }
+.cava-mapa {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.cava-sala {
+  background: var(--blanco);
+  border: 1px solid var(--linea);
+  border-radius: 16px;
+  box-shadow: var(--sombra);
+  padding: 0.85rem 0.9rem 0.8rem;
+}
+.cava-sala header { display: flex; justify-content: space-between; gap: 0.4rem; align-items: baseline; }
+.cava-sala header strong { color: var(--verde); font-size: 0.95rem; }
+.cava-sala header span { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--gris); }
+.cava-camara {
+  position: relative;
+  height: 92px;
+  margin: 0.65rem 0 0.45rem;
+  border-radius: 12px;
+  background: #eef6f0;
+  border: 1px solid var(--verde-c);
+  overflow: hidden;
+}
+.cava-nivel {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  background: linear-gradient(180deg, #4ade80, var(--verde));
+}
+.cava-nivel.alta, .cava-nivel.sobre { background: linear-gradient(180deg, #fbbf24, #d97706); }
+.cava-sala.sobre { box-shadow: 0 0 0 1px #f59e0b, var(--sombra); }
+.cava-nivel.llena { background: linear-gradient(180deg, #fca5a5, var(--rojo)); }
+.cava-sala.contingencia .cava-camara { background: #eff6ff; border-color: #bfdbfe; }
+.cava-sala.contingencia .cava-nivel { background: linear-gradient(180deg, #93c5fd, #2563eb); }
+.cava-sala.excluida { background: #fff5f5; }
+.cava-sala.excluida .cava-camara { background: #fee2e2; border-style: dashed; border-color: #fca5a5; }
+.cava-cifra {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.15rem;
+  color: var(--texto);
+}
+.cava-sala footer { font-size: 0.78rem; color: var(--gris); }
+.cava-dias { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }
+.cava-dias button { font-size: 0.78rem; }
 .empty { padding: 2rem; color: var(--gris); text-align: center; }
 .cargando { padding: 0.2rem 0 1rem; color: var(--gris); }
 .cargando strong { color: var(--verde); }
@@ -555,12 +633,12 @@ tr.hoy:hover td { background: #fecaca; }
 @media (max-width: 1100px) {
   .container { padding: 1rem; }
   .lateral { width: 220px; padding: 1rem 0.75rem; }
-  .kpis, .mini-kpis, .cifras, .grid-2, .clientes-layout { grid-template-columns: 1fr 1fr; }
+  .kpis, .mini-kpis, .cifras, .grid-2, .clientes-layout, .cava-mapa { grid-template-columns: 1fr 1fr; }
   .clientes-layout, .grid-2 { grid-template-columns: 1fr; }
   .lista { max-height: 360px; }
   .logo-text h1 { font-size: 1.35rem; }
 }
 @media (max-width: 700px) {
-  .kpis, .mini-kpis, .cifras { grid-template-columns: 1fr; }
+  .kpis, .mini-kpis, .cifras, .cava-mapa { grid-template-columns: 1fr; }
   .header { align-items: flex-start; }
 }

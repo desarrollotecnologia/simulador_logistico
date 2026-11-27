@@ -19,6 +19,11 @@ export const pool = new Pool({
   query_timeout: 120000,
 });
 
-pool.on('error', (err) => {
+function avisarCorte(err) {
   console.error('Error de conexión con SIRT:', err.message);
+}
+
+pool.on('error', avisarCorte);
+pool.on('connect', (client) => {
+  client.on('error', avisarCorte);
 });

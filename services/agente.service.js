@@ -1,4 +1,4 @@
-import { calcularCapacidad } from './capacidades.js';
+import { calcularCapacidad, CAVAS_CANAL } from './capacidades.js';
 import { obtenerEstudio, obtenerEstado, serieDe } from './estudio.service.js';
 import { documentosRelacionados, etiquetaExtension, extraerEnsenanza, listarDocumentos, obtenerMemoria, recordar, reglasRelacionadas } from './memoria.service.js';
 import { DIAS, fechaCorta, fechaLarga, finMes, hoyBogota, inicioMes, mesLargo, nombreDiaSemana, sumarDias } from './fechas.js';
@@ -35,6 +35,11 @@ function fN(n) {
 function fD(n) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   return nf1.format(Number(n));
+}
+function fCanal(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v - Math.round(v)) < 0.05) return fN(v);
+  return nf1.format(v);
 }
 
 function fKg(n) {
@@ -407,6 +412,12 @@ function resolver(pregunta) {
     return reglasGuardadas();
   }
 
+  if (esOpciones(t)) return explicarOpciones(estudio, resesDe(texto));
+
+  if (/\bmanana\b/.test(t) && /\b(cava|inventario|despach|sale|salen|ocup|simul|proyect|queda|quedan)\b/.test(t)) {
+    return explicarManana(estudio);
+  }
+
   if (esCapacidad(t)) return explicarCapacidad(estudio);
 
   const periodo = periodoDe(texto, estudio);
@@ -452,6 +463,95 @@ function resolver(pregunta) {
   });
 }
 
+function esOpciones(t) {
+  if (/\b(opcion|opciones|solucion|soluciones|que debo|que no debo|que deberia|que no deberia|a quien aviso|a que cliente|notificar|avisar)\b/.test(t)) return true;
+  if (/\b(cuantas|cuantos|cuanto)\b/.test(t) && /\b(sacrif|faen|caben|cabe|puedo)\b/.test(t)) return true;
+  if (/\b(semana|pronostico)\b/.test(t) && /\b(sacrif|despach|cava|operacion)\b/.test(t)) return true;
+  if (/\b(a que hora|que hora)\b/.test(t) && /\b(sacrif|empiez|empezar|faena)\b/.test(t)) return true;
+  if (/\b(espacio|cupo|desposte)\b/.test(t)) return true;
+  if (/\b(como se deberia|como deberia)\b/.test(t) && /\b(despach|sacrif|cava|operacion)\b/.test(t)) return true;
+  return false;
+}
+
+function ventanaHoras(estudio) {
+  const horas = (estudio.horas || []).filter((h) => h.reses > 0);
+  const total = horas.reduce((s, h) => s + h.reses, 0);
+  const principales = horas.filter((h) => h.reses >= total * 0.05).sort((a, b) => a.hora - b.hora);
+  if (!principales.length) return 'La hora para empezar hoy no está en los datos. Depende de que salga el despacho que libera el cupo.';
+  const desde = String(principales[0].hora).padStart(2, '0');
+  const hasta = String(principales[principales.length - 1].hora).padStart(2, '0');
+  return `La insensibilización registrada en 2026 se concentra de las ${desde}:00 a las ${hasta}:00. La hora de hoy no está guardada: el sacrificio por encima de lo que ya cabe empieza cuando hayan salido las medias que liberan ese cupo.`;
+}
+
+function explicarOpciones(estudio, cantidad) {
+  const esp = estudio.espacio;
+  if (!esp) {
+    return respuesta({
+      tipo: 'simulacion',
+      titulo: 'Todavía no está el cálculo de espacio',
+      parrafos: ['Hay que actualizar el estudio para cruzar el inventario con lo programado para despacho.'],
+    });
+  }
+  const pedidas = cantidad?.unidad === 'medias' ? cantidad.cantidad / 2 : cantidad?.cantidad;
+  const planHoy = (estudio.dias || []).find((d) => d.dia === estudio.hoy)?.programadas || 0;
+  const tipico = Math.round((estudio.planta?.reses || 0) / (estudio.planta?.diasConFaena || 1));
+  const faltan = pedidas != null ? Math.max(0, pedidas - esp.caben) : Math.max(0, planHoy - esp.caben);
+  const referencia = pedidas != null ? pedidas : planHoy;
+  const parrafos = [
+    `En las cavas operativas hay ${fCanal(esp.ocupadas)} canales. Lo registrado para salir hoy son ${fN(esp.programadoMedias)} medias, ${fCanal(esp.programadoCanales)} canales. ${esp.desposte?.conectada ? `A desposte salen ${fN(esp.desposte.medias)} medias.` : esp.desposte?.motivo || 'La base de desposte no está conectada.'}`,
+    `Por eso el espacio que se puede contar hoy es ese. Si sale lo programado${esp.desposte?.conectada ? ' y lo de desposte' : ''}, quedan ${fCanal(esp.quedan)} canales ocupados y caben ${fN(esp.caben)} reses. Si esa salida no se hace, caben ${fN(esp.cabenSinSalida)}. Las medias que ya cumplieron el día mínimo pueden salir, pero no se cuentan como espacio hasta que estén programadas o pasen a desposte.`,
+  ];
+  if (pedidas != null) {
+    parrafos.push(pedidas <= esp.caben
+      ? `${fCanal(pedidas)} reses caben hoy si sale lo registrado.`
+      : `${fCanal(pedidas)} reses no caben con lo registrado. Faltan ${fCanal(faltan)} canales, ${fN(faltan * 2)} medias más por sacar, además de las ${fN(esp.programadoMedias)} ya programadas.`);
+  } else if (planHoy) {
+    parrafos.push(planHoy <= esp.caben
+      ? `El plan de hoy, ${fN(planHoy)} reses, cabe si sale lo programado.`
+      : `El plan de hoy, ${fN(planHoy)} reses, no cabe si solo sale lo programado. Sobran ${fN(planHoy - esp.caben)} reses frente a ese cupo. Sin la salida registrada, el plan tampoco cabe: el cupo bajaría a ${fN(esp.cabenSinSalida)}.`);
+  }
+  const avisos = (esp.avisar || []).slice(0, 5).map((c) => {
+    const extra = c.programadasHoy
+      ? `, ${fN(c.programadasHoy)} ya programadas hoy`
+      : ', sin programación de salida hoy';
+    return `${c.nombre} (${fN(c.medias)} medias desde el ${fechaCorta(c.desde)}${extra})`;
+  });
+  if (avisos.length) {
+    parrafos.push(`Para liberar más espacio hay que avisar a quien ya tiene canales en frío y no las está sacando: ${avisos.join('; ')}.`);
+  }
+  parrafos.push(ventanaHoras(estudio));
+  const manana = esp.semana?.[1];
+  if (manana) {
+    parrafos.push(manana.caben > 0
+      ? `Si hoy se sacrifican las ${fN(esp.caben)} que caben, mañana ${fechaCorta(manana.fecha)} el cupo registrado queda en ${fN(manana.caben)} reses, porque lo de hoy no sale hasta mañana en la noche y el despacho programado de ese día es ${fCanal(manana.sale)} canales.`
+      : `Si hoy se llena el cupo, mañana ${fechaCorta(manana.fecha)} no hay espacio contable: no hay despacho programado que vuelva a abrir cava. No se puede repetir el mismo sacrificio al día siguiente sin una salida nueva.`);
+  }
+  const filas = (esp.semana || []).map((d) => [
+    fechaCorta(d.fecha),
+    d.plan ? fN(d.plan) : 'Sin plan',
+    fCanal(d.sale),
+    fN(d.caben),
+  ]);
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: pedidas != null ? `Opciones para ${fCanal(pedidas)} reses` : 'Opciones para la operación de hoy',
+    parrafos,
+    cifras: [
+      { etiqueta: 'Caben si sale lo registrado', valor: fN(esp.caben), tono: 'verde' },
+      { etiqueta: 'Caben si no sale', valor: fN(esp.cabenSinSalida), tono: 'rojo' },
+      { etiqueta: 'Programadas para salir', valor: fN(esp.programadoMedias), tono: 'amar' },
+      { etiqueta: 'Desposte', valor: esp.desposte?.conectada ? fN(esp.desposte.medias) : 'Sin base', tono: 'neutro' },
+    ],
+    columnas: ['Día', 'Plan', 'Sale registrado', 'Caben'],
+    filas,
+    nota: 'El cupo de cada día siguiente supone que hoy se sacrificó lo que cabía y que solo sale lo que está programado. Oreo no entra en ese cupo.',
+    recomendacion: referencia && referencia > esp.caben
+      ? `No sacrificar ${fCanal(referencia)} reses con el despacho que hay registrado. El número que sí cabe es ${fN(esp.caben)}, y solo después de que salgan las ${fN(esp.programadoMedias)} medias programadas. Para subir de ahí, primero tiene que salir producto de los clientes que lo tienen en cava.`
+      : `Sacrificar hasta ${fN(esp.caben)} reses, después de que salgan las ${fN(esp.programadoMedias)} medias programadas. No contar como libres las canales que siguen en cava sin programación.`,
+    sugerencias: ['¿A qué cliente hay que avisar para que despache?', '¿Cómo queda la semana si se sacrifica lo que cabe?'],
+  });
+}
+
 function esCapacidad(t) {
   if (/\b(capacidad|capacidades|oreo|contingencia)\b/.test(t)) return true;
   if (/\b(a que hora|que horas|horario|en que horas|a que horas)\b/.test(t)) return true;
@@ -469,8 +569,8 @@ function explicarCapacidad(estudio) {
   const ocupadas = Math.round(cap.ocupadas * 10) / 10;
   const libre = Math.round(cap.libre * 10) / 10;
   const parrafos = [
-    `La tabla de canales deja ${fN(cap.operativa)} en capacidad operativa: cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10. Oreo suma ${fN(cap.contingencia)} y es solo contingencia. Cava 7 tiene ${fN(cap.excluida)} y no entra en contingencia ni en capacidad operativa.`,
-    `${cap.equivalencia} Ahora hay ${fN(cap.medias)} medias en cava, equivalentes a ${fD(ocupadas)} reses. En la capacidad operativa quedan ${fD(libre)} canales libres.`,
+    `La tabla de canales deja ${fN(cap.operativa)} en capacidad operativa: cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10. Oreo suma ${fN(cap.contingencia)} y es solo contingencia. Cava 7 tiene ${fN(cap.excluida)} y sirve para mover las canales y ordenar el despacho, así que no se suma a la capacidad operativa ni a Oreo.`,
+    textoInventarioReal(estudio, cap, ocupadas, libre),
   ];
   if (cap.dias && cap.faenaConFrioObservado != null) {
     parrafos.push(`Con el frío observado de ${fD(cap.dias)} días, la faena que llena esas ${fN(cap.operativa)} canales sin pasarlas es ${fN(cap.faenaConFrioObservado)} reses al día. Si todo saliera en el mínimo de 1 día, la noche siguiente, el tope de la capacidad operativa sería ${fN(cap.faenaMinimoUnDia)} reses al día. Sumando Oreo, con el mismo frío observado, el tope sube a ${fN(cap.faenaConContingencia)} reses al día.`);
@@ -514,9 +614,9 @@ function explicarCapacidad(estudio) {
       { etiqueta: 'Canales libres', valor: fD(libre), tono: 'neutro' },
     ],
     columnas: ['Cava', 'Canales', 'Uso'],
-    filas: cap.cavas.map((c) => [c.nombre, fN(c.canales), c.uso === 'operativa' ? 'Operativa' : c.uso === 'contingencia' ? 'Contingencia' : 'No cuenta']),
+    filas: cap.cavas.map((c) => [c.nombre, fN(c.canales), c.uso === 'operativa' ? 'Operativa' : c.uso === 'contingencia' ? 'Contingencia' : 'Ordena el despacho']),
     sugerencias: ['¿Cómo va el plan de hoy?', '¿Qué hay ahora en cava?'],
-    nota: 'Cava 5 cuenta como operativa, con 168 canales. Cava 7 no se suma.',
+    nota: 'Cava 5 cuenta como operativa, con 168 canales. Cava 7 se usa para mover las canales y ordenar el despacho, y no se suma a la capacidad.',
     recomendacion,
   });
 }
@@ -659,7 +759,9 @@ function ranking(t, periodo, estudio) {
   const filasBase = estudio.clientes.map((c) => ({ c, acc: sumarRango(serieDe(c.id), periodo.desde, periodo.hasta) }));
   let lista = filasBase.filter((r) => r.acc.reses >= (porDias ? 30 : 1));
   if (porDias) lista = lista.filter((r) => (periodo.etiqueta === '2026' ? r.c.diasPromedio : r.acc.diasPromedio) != null);
+  const enCavaAhora = new Map((estudio.inventario?.clientes || []).map((c) => [c.id, c.medias]));
   const valor = (r) => {
+    if (porCava && enCavaAhora.size) return enCavaAhora.get(r.c.id) || 0;
     if (porCava) return periodo.etiqueta === '2026' ? r.c.enCava : r.acc.enCava;
     if (porKg) return r.acc.kgPie;
     if (porDias) return periodo.etiqueta === '2026' ? r.c.diasPromedio : r.acc.diasPromedio;
@@ -734,23 +836,109 @@ function comparar(encontrados, periodo, estudio) {
   });
 }
 
+function salasInventario(estudio) {
+  const orden = new Map(CAVAS_CANAL.map((c, i) => [c.nombre, i]));
+  return [...(estudio.inventario?.salas || [])].sort((a, b) => (orden.get(a.clave) ?? 99) - (orden.get(b.clave) ?? 99));
+}
+
+function textoInventarioReal(estudio, cap, ocupadas, libre) {
+  const inv = estudio.inventario || {};
+  if (!inv.salas) {
+    return `${cap.equivalencia} Ahora hay ${fN(inv.medias || 0)} medias en cava, equivalentes a ${fD(ocupadas)} reses. En la capacidad operativa quedan ${fD(libre)} canales libres.`;
+  }
+  const pasadas = salasInventario(estudio).filter((s) => {
+    const def = CAVAS_CANAL.find((c) => c.nombre === s.clave && c.uso === 'operativa');
+    return def && s.medias / 2 > def.canales + 0.05;
+  });
+  const detalle = pasadas.length
+    ? ` Por cava, pasan su propio cupo ${pasadas.map((s) => `${s.clave} (${fCanal(s.medias / 2)} de ${fN(CAVAS_CANAL.find((c) => c.nombre === s.clave).canales)})`).join(', ')}.`
+    : '';
+  return `${cap.equivalencia} En las cavas operativas hay ${fN(inv.operativasMedias)} medias, ${fCanal(inv.operativasCanales)} canales. En la capacidad operativa de ${fN(cap.operativa)} quedan ${fCanal(libre)} canales libres.${detalle} Cava 7 tiene ${fN(inv.movimientoMedias)} medias para mover y ordenar el despacho, y no se suma.`;
+}
+
 function inventario(estudio) {
-  const lista = estudio.inventario.clientes.slice(0, 12);
+  const inv = estudio.inventario || {};
+  const salas = salasInventario(estudio).filter((s) => s.medias > 0);
+  const lista = (inv.clientes || []).slice(0, 8);
+  if (!salas.length) {
+    return respuesta({
+      tipo: 'inventario',
+      titulo: 'Almacenamiento actual en cava',
+      parrafos: ['El estudio todavía no trae la cava física de cada media. Hay que actualizarlo para leer el inventario real.'],
+    });
+  }
   return respuesta({
     tipo: 'inventario',
-    titulo: 'Almacenamiento actual en cava',
+    titulo: 'Inventario real en cava',
     parrafos: [
-      `Ahora hay ${fN(estudio.inventario.medias)} medias canal (canal 1 y canal 2) con ingreso a cava y sin salida. Es el inventario abierto, no solo lo sacrificado hoy.`,
-      `De lo sacrificado en 2026, ${fN(estudio.planta.enCavaCohorte)} medias siguen sin despachar. El promedio de lo que ya salió este año es ${fD(estudio.planta.diasPromedio)} días en frío.`,
-    ],
+      `Hay ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fCanal(inv.operativasCanales)} canales. Es el mismo corte del inventario: medias con el movimiento abierto, sin salida.`,
+      `Cava 7 tiene ${fN(inv.movimientoMedias)} medias. Sirve para mover las canales y ordenar el despacho, y queda fuera de ese total. ${inv.contingenciaMedias ? `Oreo tiene ${fN(inv.contingenciaMedias)} medias.` : 'Oreo no tiene medias con el movimiento abierto.'}`,
+      lista.length ? `Los clientes con más medias en ese inventario son ${lista.map((c) => `${c.nombre} (${fN(c.medias)})`).join(', ')}.` : '',
+    ].filter(Boolean),
     cifras: [
-      { etiqueta: 'Medias en cava ahora', valor: fN(estudio.inventario.medias), tono: 'amar' },
-      { etiqueta: 'De la faena 2026, aún en cava', valor: fN(estudio.planta.enCavaCohorte), tono: 'rojo' },
-      { etiqueta: 'Días promedio 2026', valor: fD(estudio.planta.diasPromedio), tono: 'verde' },
+      { etiqueta: 'Canales en operativas', valor: fCanal(inv.operativasCanales), tono: 'amar' },
+      { etiqueta: 'Medias en operativas', valor: fN(inv.operativasMedias), tono: 'verde' },
+      { etiqueta: 'Medias en Cava 7', valor: fN(inv.movimientoMedias), tono: 'neutro' },
     ],
-    columnas: ['Cliente', 'Medias en cava'],
-    filas: lista.map((c) => [c.nombre, fN(c.medias)]),
-    sugerencias: lista[0] ? [`¿Cómo se ha comportado ${lista[0].nombre}?`, '¿Cómo se puede bajar los días de almacenamiento?'] : [],
+    columnas: ['Cava', 'Medias', 'Canales'],
+    filas: salas.map((s) => [s.clave, fN(s.medias), fCanal(s.medias / 2)]),
+    sugerencias: ['¿Qué se puede despachar mañana?', '¿Cómo va el plan de hoy?'],
+    nota: 'Canales = medias ÷ 2. La capacidad operativa no incluye Cava 7 ni Oreo.',
+  });
+}
+
+function explicarManana(estudio) {
+  const inv = estudio.inventario || {};
+  const m = inv.manana;
+  if (!m || !inv.salas) {
+    return respuesta({
+      tipo: 'simulacion',
+      titulo: 'El inventario real todavía no está en el estudio',
+      parrafos: ['Hay que actualizar el estudio para leer en qué cava está cada media y qué se puede despachar.'],
+    });
+  }
+  const cap = calcularCapacidad(estudio);
+  const amanecen = m.amanecenCanales;
+  const conPlan = m.planMananaCerrado ? amanecen + m.planManana : null;
+  const libreConPlan = conPlan == null ? null : cap.operativa - conPlan;
+  const siNoSale = inv.operativasCanales + Math.max(0, m.sacrificadasHoy - m.seQuedanCanales) + (m.planMananaCerrado ? m.planManana : 0);
+  const parrafos = [
+    `Ahora hay ${fN(inv.operativasMedias)} medias en las cavas operativas (${fCanal(inv.operativasCanales)} canales) y ${fN(inv.movimientoMedias)} en Cava 7, que se usa para mover y ordenar el despacho.`,
+    `Esta noche, ${fechaLarga(m.hoy)}, se pueden despachar ${fN(inv.puedenSalirOperativas)} medias de las operativas y ${fN(inv.puedenSalirMovimiento)} de Cava 7. Son lo sacrificado hasta el ${fechaCorta(m.ayer)}: ya cumplió el día mínimo. Lo de hoy no sale esta noche; lo más pronto es la noche del ${fechaCorta(m.fecha)}.`,
+    estudio.espacio
+      ? `De esas, el espacio que se puede contar es solo lo registrado para salir: ${fN(estudio.espacio.programadoMedias)} medias. Con esa salida caben ${fN(estudio.espacio.caben)} reses hoy. El resto sigue ocupando hasta que el cliente lo despache o pase a desposte.`
+      : '',
+  ].filter(Boolean);
+  if (m.sacrificadasHoy > 0) {
+    parrafos.push(`Hoy van ${fN(m.sacrificadasHoy)} reses sacrificadas. Si esta noche sale lo que ya puede salir, mañana ${fechaLarga(m.fecha)} amanecen ${fCanal(amanecen)} canales de ese sacrificio. Esas salen como pronto mañana en la noche.`);
+  } else {
+    parrafos.push(`Hoy todavía no hay sacrificio registrado. Si esta noche sale lo que ya puede salir, las cavas operativas amanecen vacías de ese inventario.`);
+  }
+  if (m.faltanPlanHoy > 0) {
+    parrafos.push(`El plan cerrado de hoy todavía tiene ${fN(m.faltanPlanHoy)} reses por sacrificar. Si se faenan hoy, tampoco se despachan esta noche: se suman a lo que amanece mañana.`);
+  }
+  if (m.planMananaCerrado) {
+    parrafos.push(`El plan cerrado de mañana son ${fN(m.planManana)} reses. Entran el ${fechaCorta(m.fecha)} y se despachan como pronto la noche del ${fechaCorta(m.nocheSiguiente)}. Si esta noche salió lo que ya podía salir, mañana habría ${fCanal(conPlan)} canales de lo de hoy más ese plan, frente a ${fN(cap.operativa)} de capacidad operativa. ${libreConPlan >= 0 ? `Quedarían ${fCanal(libreConPlan)} canales libres.` : `Eso pasa la capacidad operativa en ${fCanal(-libreConPlan)} canales.`}`);
+  } else {
+    parrafos.push(`El plan cerrado de mañana todavía no está en los datos, así que no hay cifra de cuántas reses entrarían el ${fechaCorta(m.fecha)}.`);
+  }
+  parrafos.push(`Si esta noche no se despacha, siguen las ${fCanal(inv.operativasCanales)} canales operativas y mañana se les suma lo que entre. En ese caso la ocupación parte de ${fCanal(siNoSale)} canales${m.planMananaCerrado ? ', con el plan de mañana incluido' : ''}.`);
+  const salas = salasInventario(estudio).filter((s) => s.medias > 0);
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: `Día de mañana · ${fechaLarga(m.fecha)}`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Pueden salir esta noche', valor: fCanal(m.puedenSalirCanales), tono: 'verde' },
+      { etiqueta: 'En operativas ahora', valor: fCanal(inv.operativasCanales), tono: 'amar' },
+      { etiqueta: 'Amanecen si sale lo que puede', valor: fCanal(amanecen), tono: 'neutro' },
+      { etiqueta: 'Plan de mañana', valor: m.planMananaCerrado ? fN(m.planManana) : 'Sin plan', tono: 'rojo' },
+    ],
+    columnas: ['Cava', 'Medias ahora', 'Pueden salir', 'Se quedan'],
+    filas: salas.map((s) => [s.clave, fN(s.medias), fN(s.puedenSalir), fN(s.seQuedan)]),
+    nota: 'La cava sale del movimiento abierto en SIRT. No es un acomodo calculado. Cava 7 no entra en la capacidad operativa.',
+    recomendacion: `Despachar esta noche las ${fN(inv.puedenSalirOperativas)} medias de las cavas operativas y usar Cava 7 para ordenar las ${fN(inv.puedenSalirMovimiento)} que ya pueden salir. Lo sacrificado hoy sale como pronto la noche del ${fechaCorta(m.fecha)}.`,
+    sugerencias: ['¿Qué hay ahora en cava?', '¿Cómo va el plan de hoy?'],
   });
 }
 
@@ -842,6 +1030,7 @@ function mejorar(estudio, periodo) {
 
 function simular({ estudio, periodo, encontrados, objetivo, cantidad, texto }) {
   const t = normalizar(texto);
+  if (/\bmanana\b/.test(t) && !cantidad && objetivo == null) return explicarManana(estudio);
   if (/\b(lo programado|el plan|la programacion)\b/.test(t)) {
     const hoy = estudio.dias.find((d) => d.dia === (periodo.desde === periodo.hasta ? periodo.desde : estudio.hoy));
     const programadas = hoy?.programadas || 0;

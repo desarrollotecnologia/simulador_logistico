@@ -20,7 +20,7 @@ const BASE = [
   },
   {
     id: 'capacidad-cavas',
-    texto: 'La capacidad operativa es 1.205 canales (cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10). Oreo tiene 200 canales y es solo contingencia. Cava 7 tiene 144 y no entra en contingencia ni en capacidad operativa. Un canal de esa tabla equivale a una res en cava.',
+    texto: 'La capacidad operativa es 1.205 canales (cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10). Oreo tiene 200 canales y es solo contingencia. Cava 7 tiene 144 y sirve para mover las canales y ordenar el despacho; por eso no se suma a la capacidad operativa ni a Oreo. Un canal de esa tabla equivale a una res en cava.',
     temas: ['capacidad', 'oreo', 'contingencia'],
   },
 ];

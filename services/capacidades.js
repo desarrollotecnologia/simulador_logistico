@@ -1,3 +1,18 @@
+export function claveCava(nombre) {
+  const t = String(nombre || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t) return null;
+  if (t.includes('PRE') && t.includes('REFRIG')) return 'Oreo';
+  if (t === 'OREO') return 'Oreo';
+  const m = t.match(/\bCAVA\s*(\d+)\s*([A-Z])?\b/);
+  if (!m) return null;
+  return `Cava ${m[1]}${m[2] || ''}`;
+}
+
 export const CAVAS_CANAL = [
   { nombre: 'Oreo', canales: 200, uso: 'contingencia' },
   { nombre: 'Cava 1', canales: 160, uso: 'operativa' },
@@ -7,7 +22,7 @@ export const CAVAS_CANAL = [
   { nombre: 'Cava 5', canales: 168, uso: 'operativa' },
   { nombre: 'Cava 6A', canales: 84, uso: 'operativa' },
   { nombre: 'Cava 6B', canales: 84, uso: 'operativa' },
-  { nombre: 'Cava 7', canales: 144, uso: 'excluida', nota: 'No entra en contingencia ni en capacidad operativa' },
+  { nombre: 'Cava 7', canales: 144, uso: 'excluida', nota: 'Sirve para mover las canales y ordenar el despacho. No se suma a la capacidad operativa ni a Oreo' },
   { nombre: 'Cava 8', canales: 80, uso: 'operativa' },
   { nombre: 'Cava 9', canales: 90, uso: 'operativa' },
   { nombre: 'Cava 10', canales: 75, uso: 'operativa' },
@@ -21,8 +36,9 @@ export function calcularCapacidad(estudio) {
   const operativa = suma('operativa');
   const contingencia = suma('contingencia');
   const excluida = suma('excluida');
-  const medias = estudio?.inventario?.medias || 0;
-  const ocupadas = medias / 2;
+  const inv = estudio?.inventario;
+  const medias = inv?.medias || 0;
+  const ocupadas = Number.isFinite(Number(inv?.operativasCanales)) ? Number(inv.operativasCanales) : medias / 2;
   const dias = Number(estudio?.planta?.diasPromedio);
   const diasUso = Number.isFinite(dias) && dias > 0 ? dias : null;
   const faenaConFrioObservado = diasUso ? Math.floor(operativa / diasUso) : null;

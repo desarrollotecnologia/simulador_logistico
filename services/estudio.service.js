@@ -2,7 +2,10 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
-import { hoyBogota, mesLargo } from './fechas.js';
+import { CAVAS_CANAL, claveCava } from './capacidades.js';
+import { leerDesposte } from './desposte.service.js';
+import { armarEspacio } from './espacio.service.js';
+import { hoyBogota, mesLargo, sumarDias } from './fechas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE = path.join(__dirname, '..', 'data', 'estudio.json');
@@ -88,13 +91,13 @@ async function construir() {
   const t0 = Date.now();
   try {
     estado.fase = 'Leyendo sacrificio y clientes 2026 en SIRT';
-    const [diasPlanta, diasCliente, especies, inventario, plan, horas] = await Promise.all([
+    const [diasPlanta, diasCliente, especies, inventario, plan, horas, programado, desposte] = await Promise.all([
       consultarDiasPlanta(),
       consultarDiasCliente(),
       consultarEspecies(),
       consultarInventario().catch((err) => {
         console.warn('Inventario de cava no disponible:', err.message);
-        return [];
+        return { cavas: [], porCavaDia: [], clientes: [] };
       }),
       consultarPlan().catch((err) => {
         console.warn('Plan de faena no disponible:', err.message);
@@ -104,13 +107,18 @@ async function construir() {
         console.warn('Horas de sacrificio no disponibles:', err.message);
         return [];
       }),
+      consultarProgramado().catch((err) => {
+        console.warn('Despacho programado no disponible:', err.message);
+        return { porDia: [], porCliente: [] };
+      }),
+      leerDesposte(),
     ]);
 
     estado.fase = 'Calculando almacenamiento y despacho';
     const frio = await consultarFrio();
 
     estado.fase = 'Armando el estudio';
-    const armado = armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, horas });
+    const armado = armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, horas, programado, desposte });
     estudio = armado.estudio;
     series = armado.series;
     estado.listo = true;
@@ -215,32 +223,223 @@ async function consultarEspecies() {
 async function consultarInventario() {
   const client = await pool.connect();
   try {
-    await client.query("SET statement_timeout = '40s'");
-    const res = await client.query(`
+    await client.query("SET statement_timeout = '60s'");
+    const cavas = await client.query(`
+      SELECT c.nombre AS cava,
+             COUNT(*) FILTER (WHERE pp.id_tipo_parte_producto = 4)::int AS mc1,
+             COUNT(*) FILTER (WHERE pp.id_tipo_parte_producto = 5)::int AS mc2,
+             COUNT(*)::int AS medias
+      FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
+      JOIN trazabilidad_proceso.parte_producto pp
+        ON pp.id = ppcr.id_parte_producto
+       AND pp.id_producto::text = ppcr.id_producto::text
+       AND pp.id_tipo_parte_producto IN (4, 5)
+      JOIN trazabilidad_proceso.cava c ON c.id = ppcr.id_cava
+      WHERE ppcr.fecha_salida IS NULL
+      GROUP BY c.id, c.nombre, c.orden
+      ORDER BY c.orden NULLS LAST, c.nombre
+    `);
+    const porDia = await client.query(`
+      SELECT c.nombre AS cava,
+             to_char(p.fecha_insensibilizacion::date, 'YYYY-MM-DD') AS dia,
+             COUNT(*)::int AS medias
+      FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
+      JOIN trazabilidad_proceso.parte_producto pp
+        ON pp.id = ppcr.id_parte_producto
+       AND pp.id_producto::text = ppcr.id_producto::text
+       AND pp.id_tipo_parte_producto IN (4, 5)
+      JOIN trazabilidad_proceso.producto p ON p.id = pp.id_producto
+      JOIN trazabilidad_proceso.cava c ON c.id = ppcr.id_cava
+      WHERE ppcr.fecha_salida IS NULL
+      GROUP BY c.nombre, p.fecha_insensibilizacion::date
+    `);
+    const clientes = await client.query(`
       SELECT pe.id_empresa::int AS id,
              TRIM(e.nombre) AS nombre,
-             COUNT(DISTINCT pp.id)::int AS medias
-      FROM trazabilidad_proceso.parte_producto_cava_riel c
+             COUNT(*)::int AS medias,
+             to_char(MIN(p.fecha_insensibilizacion)::date, 'YYYY-MM-DD') AS desde
+      FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
       JOIN trazabilidad_proceso.parte_producto pp
-        ON pp.id = c.id_parte_producto
-       AND pp.id_producto = c.id_producto
+        ON pp.id = ppcr.id_parte_producto
+       AND pp.id_producto::text = ppcr.id_producto::text
        AND pp.id_tipo_parte_producto IN (4, 5)
+      JOIN trazabilidad_proceso.producto p ON p.id = pp.id_producto
       JOIN trazabilidad_proceso.producto_empresa pe
         ON pe.id_producto = pp.id_producto AND pe.activo = true
       JOIN organizaciones.empresa e ON e.id = pe.id_empresa
-      WHERE c.fecha_ingreso IS NOT NULL
-        AND c.fecha_salida IS NULL
+      WHERE ppcr.fecha_salida IS NULL
       GROUP BY pe.id_empresa, TRIM(e.nombre)
       ORDER BY medias DESC
     `);
-    return res.rows.map((r) => ({
-      id: num(r.id),
-      nombre: r.nombre || 'Sin nombre',
-      medias: num(r.medias),
-    }));
+    return {
+      cavas: cavas.rows.map((r) => ({
+        cava: r.cava,
+        mc1: num(r.mc1),
+        mc2: num(r.mc2),
+        medias: num(r.medias),
+      })),
+      porCavaDia: porDia.rows.map((r) => ({
+        cava: r.cava,
+        dia: r.dia,
+        medias: num(r.medias),
+      })),
+      clientes: clientes.rows.map((r) => ({
+        id: num(r.id),
+        nombre: r.nombre || 'Sin nombre',
+        medias: num(r.medias),
+        desde: r.desde,
+      })),
+    };
   } finally {
     client.release();
   }
+}
+
+async function consultarProgramado() {
+  const client = await pool.connect();
+  try {
+    await client.query("SET statement_timeout = '60s'");
+    const porDia = await client.query(`
+      SELECT to_char(ppel.fecha_programacion_despacho::date, 'YYYY-MM-DD') AS dia,
+             COUNT(DISTINCT (pp.id_producto, pp.id))::int AS medias
+      FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
+      JOIN trazabilidad_proceso.parte_producto pp
+        ON pp.id = ppcr.id_parte_producto
+       AND pp.id_producto::text = ppcr.id_producto::text
+       AND pp.id_tipo_parte_producto IN (4, 5)
+      JOIN trazabilidad_proceso.parte_producto_empresa ppe
+        ON ppe.id_parte_producto = pp.id
+       AND ppe.id_producto::text = pp.id_producto::text
+      JOIN trazabilidad_proceso.parte_producto_empresa_local ppel
+        ON ppel.id_parte_producto_empresa = ppe.id
+      LEFT JOIN organizaciones.sucursal s ON s.id = ppel.id_local
+      LEFT JOIN trazabilidad_proceso.destino de ON de.id = s.id_destino
+      WHERE ppcr.fecha_salida IS NULL
+        AND ppel.fecha_programacion_despacho IS NOT NULL
+        AND ppel.fecha_programacion_despacho::date >= (NOW() AT TIME ZONE 'America/Bogota')::date
+        AND ppel.fecha_programacion_despacho::date < (NOW() AT TIME ZONE 'America/Bogota')::date + 8
+        AND UPPER(COALESCE(TRIM(de.nombre), '')) NOT IN ('CAVA', 'PLANTA')
+        AND UPPER(COALESCE(TRIM(s.nombre), '')) <> 'COLBEEF'
+      GROUP BY 1
+      ORDER BY 1
+    `);
+    const porCliente = await client.query(`
+      SELECT TRIM(e.nombre) AS nombre,
+             COUNT(DISTINCT (pp.id_producto, pp.id))::int AS medias
+      FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
+      JOIN trazabilidad_proceso.parte_producto pp
+        ON pp.id = ppcr.id_parte_producto
+       AND pp.id_producto::text = ppcr.id_producto::text
+       AND pp.id_tipo_parte_producto IN (4, 5)
+      JOIN trazabilidad_proceso.parte_producto_empresa ppe
+        ON ppe.id_parte_producto = pp.id
+       AND ppe.id_producto::text = pp.id_producto::text
+      JOIN trazabilidad_proceso.parte_producto_empresa_local ppel
+        ON ppel.id_parte_producto_empresa = ppe.id
+      JOIN trazabilidad_proceso.producto_empresa pe
+        ON pe.id_producto = pp.id_producto AND pe.activo = true
+      JOIN organizaciones.empresa e ON e.id = pe.id_empresa
+      LEFT JOIN organizaciones.sucursal s ON s.id = ppel.id_local
+      LEFT JOIN trazabilidad_proceso.destino de ON de.id = s.id_destino
+      WHERE ppcr.fecha_salida IS NULL
+        AND ppel.fecha_programacion_despacho::date = (NOW() AT TIME ZONE 'America/Bogota')::date
+        AND UPPER(COALESCE(TRIM(de.nombre), '')) NOT IN ('CAVA', 'PLANTA')
+        AND UPPER(COALESCE(TRIM(s.nombre), '')) <> 'COLBEEF'
+      GROUP BY TRIM(e.nombre)
+      ORDER BY medias DESC
+    `);
+    return {
+      porDia: porDia.rows.map((r) => ({ dia: r.dia, medias: num(r.medias) })),
+      porCliente: porCliente.rows.map((r) => ({ nombre: r.nombre, medias: num(r.medias) })),
+    };
+  } finally {
+    client.release();
+  }
+}
+
+function usoCava(clave) {
+  return CAVAS_CANAL.find((c) => c.nombre === clave)?.uso || 'otra';
+}
+
+function armarInventario(inventario, dias, hoy) {
+  const fuente = Array.isArray(inventario)
+    ? { cavas: [], porCavaDia: [], clientes: inventario }
+    : (inventario || { cavas: [], porCavaDia: [], clientes: [] });
+  const ayer = sumarDias(hoy, -1);
+  const manana = sumarDias(hoy, 1);
+  const porClave = new Map();
+  const sala = (nombre) => {
+    const clave = claveCava(nombre) || nombre || 'Sin cava';
+    let prev = porClave.get(clave);
+    if (!prev) {
+      prev = { clave, nombre: nombre || clave, medias: 0, mc1: 0, mc2: 0, puedenSalir: 0, seQuedan: 0 };
+      porClave.set(clave, prev);
+    }
+    return prev;
+  };
+  for (const row of fuente.cavas || []) {
+    const item = sala(row.cava);
+    item.nombre = row.cava || item.nombre;
+    item.medias += row.medias;
+    item.mc1 += row.mc1;
+    item.mc2 += row.mc2;
+  }
+  for (const row of fuente.porCavaDia || []) {
+    const item = sala(row.cava);
+    if (row.dia <= ayer) item.puedenSalir += row.medias;
+    else item.seQuedan += row.medias;
+  }
+  const salas = [...porClave.values()];
+  const suma = (uso, campo = 'medias') => salas
+    .filter((s) => usoCava(s.clave) === uso)
+    .reduce((s, c) => s + c[campo], 0);
+  const total = salas.reduce((s, c) => s + c.medias, 0);
+  const seQuedan = salas.reduce((s, c) => s + c.seQuedan, 0);
+  const puedenSalir = salas.reduce((s, c) => s + c.puedenSalir, 0);
+  const diaHoy = (dias || []).find((d) => d.dia === hoy);
+  const diaManana = (dias || []).find((d) => d.dia === manana);
+  const sacrificadasHoy = diaHoy?.reses || 0;
+  const emergenciasHoy = diaHoy?.emergencias || 0;
+  const programadasHoy = diaHoy?.programadas || 0;
+  const faltanPlanHoy = Math.max(0, programadasHoy - Math.max(0, sacrificadasHoy - emergenciasHoy));
+  const seQuedanCanales = seQuedan / 2;
+  const amanecenCanales = Math.max(seQuedanCanales, sacrificadasHoy);
+  const planManana = diaManana?.programadas || 0;
+  return {
+    medias: total,
+    canales: total / 2,
+    operativasMedias: suma('operativa'),
+    operativasCanales: suma('operativa') / 2,
+    contingenciaMedias: suma('contingencia'),
+    contingenciaCanales: suma('contingencia') / 2,
+    movimientoMedias: suma('excluida'),
+    movimientoCanales: suma('excluida') / 2,
+    otrasMedias: suma('otra'),
+    puedenSalirMedias: puedenSalir,
+    puedenSalirCanales: puedenSalir / 2,
+    puedenSalirOperativas: suma('operativa', 'puedenSalir'),
+    puedenSalirMovimiento: suma('excluida', 'puedenSalir'),
+    seQuedanMedias: seQuedan,
+    seQuedanCanales,
+    salas,
+    clientes: fuente.clientes || [],
+    manana: {
+      hoy,
+      ayer,
+      fecha: manana,
+      nocheSiguiente: sumarDias(manana, 1),
+      puedenSalirMedias: puedenSalir,
+      puedenSalirCanales: puedenSalir / 2,
+      seQuedanMedias: seQuedan,
+      seQuedanCanales,
+      sacrificadasHoy,
+      programadasHoy,
+      faltanPlanHoy,
+      amanecenCanales,
+      planManana,
+      planMananaCerrado: planManana > 0,
+    },
+  };
 }
 
 async function consultarPlan() {
@@ -394,7 +593,7 @@ function semanaDe(row) {
   return [0, 1, 2, 3, 4, 5, 6].map((i) => num(row[`dow${i}`]));
 }
 
-function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, horas }) {
+function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, horas, programado, desposte }) {
   const planPorDia = new Map((plan || []).map((p) => [p.dia, p.programadas]));
   const salidasPorDia = new Map(frio.salidas.map((r) => [r.dia, num(r.medias)]));
 
@@ -584,8 +783,9 @@ function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, hora
   const semana = [0, 0, 0, 0, 0, 0, 0];
   for (const c of clientes) c.semana.forEach((n, i) => { semana[i] += n; });
 
-  const inventarioMedias = inventario.reduce((s, c) => s + c.medias, 0);
   const hoy = hoyBogota();
+  const inventarioReal = armarInventario(inventario, dias, hoy);
+  const espacio = armarEspacio({ inventario: inventarioReal, programado, desposte, dias, hoy });
 
   return {
     series: seriesLocal,
@@ -613,10 +813,8 @@ function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, hora
         clientes: clientes.length,
         diasConFaena: diasPlanta.filter((d) => d.reses > 0).length,
       },
-      inventario: {
-        medias: inventarioMedias,
-        clientes: inventario,
-      },
+      inventario: inventarioReal,
+      espacio,
       meses,
       dias,
       horas: horas || [],
