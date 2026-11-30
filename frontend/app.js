@@ -77,7 +77,7 @@ function panelEspacio(e) {
 
 function panelCapacidad(cap) {
   if (!cap) return '';
-  const uso = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
+  const uso = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Tránsito' };
   return `<section class="panel">
     <h2>Capacidad de canales</h2>
     <div class="tabla-wrap">
@@ -313,7 +313,7 @@ function salasReales(cap, inv) {
 }
 
 function tarjetaCava(c, modo) {
-  const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
+  const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Tránsito' };
   const sobre = c.uso !== 'excluida' && c.usadas > c.canales + 0.05;
   const pct = c.canales ? Math.min(100, (c.usadas / c.canales) * 100) : 0;
   const libre = c.canales - c.usadas;
@@ -321,12 +321,12 @@ function tarjetaCava(c, modo) {
   let pie = `${fRes(c.usadas)} de ${fN(c.canales)} · ${libre >= 0 ? `libres ${fRes(libre)}` : `pasa ${fRes(-libre)}`}`;
   if (c.uso === 'excluida') {
     cifra = fRes(c.usadas);
-    pie = `${fN(c.medias)} medias para mover y ordenar el despacho`;
+    pie = `${fN(c.medias)} medias en tránsito. Pueden quedarse un momento y no suman al inventario operativo.`;
   }
   if (modo === 'manana') {
     cifra = fRes(c.puedenSalir);
     pie = c.uso === 'excluida'
-      ? `${fRes(c.puedenSalir)} pueden salir · ${fN(c.medias)} medias en movimiento`
+      ? `${fRes(c.puedenSalir)} pueden salir · ${fN(c.medias)} medias en tránsito`
       : `${fRes(c.puedenSalir)} pueden salir esta noche · se quedan ${fRes(c.seQuedan)}`;
   }
   return `<article class="cava-sala ${esc(c.uso)}${sobre ? ' sobre' : ''}">
@@ -374,12 +374,12 @@ function renderCavas() {
         <article class="kpi neutro"><div class="kpi-l">Amanecen si sale</div><div class="kpi-n">${fRes(m.amanecenCanales)}</div><div class="kpi-s">lo sacrificado hoy, sale mañana en la noche</div></article>
         <article class="kpi ${m.planMananaCerrado ? 'verde' : 'neutro'}"><div class="kpi-l">Plan de mañana</div><div class="kpi-n">${m.planMananaCerrado ? fN(m.planManana) : '—'}</div><div class="kpi-s">${m.planMananaCerrado ? 'reses del plan cerrado' : 'todavía no hay plan cerrado'}</div></article>`;
     } else {
-      explicacion = `Esto es el inventario abierto: ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fRes(inv.operativasCanales)} canales. Cava 7 tiene ${fN(inv.movimientoMedias)} medias para mover y ordenar el despacho, y no entra en las ${fN(cap.operativa)} de capacidad.`;
+      explicacion = `Esto es el inventario abierto: ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fRes(inv.operativasCanales)} canales. Cava 7 tiene ${fN(inv.movimientoMedias)} medias en tránsito: pueden quedarse un momento para moverlas de un lado a otro, y no entran en las ${fN(cap.operativa)} del inventario operativo.`;
       const libre = cap.operativa - inv.operativasCanales;
       kpis = `
         <article class="kpi verde"><div class="kpi-l">En operativas</div><div class="kpi-n">${fRes(inv.operativasCanales)}</div><div class="kpi-s">${fN(inv.operativasMedias)} medias · de ${fN(cap.operativa)}</div></article>
         <article class="kpi amar"><div class="kpi-l">Libres en el total</div><div class="kpi-n">${fRes(libre)}</div><div class="kpi-s">${libre >= 0 ? 'canales operativos sin ocupar' : 'canales por encima del total operativo'}</div></article>
-        <article class="kpi neutro"><div class="kpi-l">Cava 7</div><div class="kpi-n">${fRes(inv.movimientoCanales)}</div><div class="kpi-s">${fN(inv.movimientoMedias)} medias para ordenar el despacho</div></article>
+        <article class="kpi neutro"><div class="kpi-l">Cava 7 en tránsito</div><div class="kpi-n">${fRes(inv.movimientoCanales)}</div><div class="kpi-s">${fN(inv.movimientoMedias)} medias, un momento. No suman al inventario</div></article>
         <article class="kpi neutro"><div class="kpi-l">Oreo</div><div class="kpi-n">${fRes(inv.contingenciaCanales)}</div><div class="kpi-s">contingencia de ${fN(cap.contingencia)}</div></article>`;
     }
   } else if (modo === 'ahora' || modo === 'manana') {
@@ -392,14 +392,19 @@ function renderCavas() {
       explicacion = `${fRes(elegidas)} reses al día son ${fN(elegidas * 2)} medias. Por ${fD(dias)} días de frío ocupan ${fRes(canalesCalc)} canales a la vez. No son ${fRes(canalesCalc)} reses.`;
     }
     const puesto = acomodar(canalesCalc, cap.cavas);
-    const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Ordena el despacho' };
+    const usoTxt = { operativa: 'Operativa', contingencia: 'Contingencia', excluida: 'Tránsito' };
     salas = puesto.puestos.map((c) => {
-      const pct = c.canales ? Math.min(100, (c.usadas / c.canales) * 100) : 0;
+      const transito = c.uso === 'excluida';
+      const mostradas = transito ? (inv.movimientoCanales || 0) : c.usadas;
+      const pct = c.canales ? Math.min(100, (mostradas / c.canales) * 100) : 0;
       const libre = Math.max(0, c.canales - c.usadas);
+      const pie = transito
+        ? `${fN(inv.movimientoMedias || 0)} medias en tránsito ahora. Pueden quedarse un momento para moverlas de un lado a otro. Este cálculo no las guarda aquí ni las suma al inventario operativo.`
+        : `${fRes(c.usadas)} de ${fN(c.canales)} · libres ${fRes(libre)}`;
       return `<article class="cava-sala ${esc(c.uso)}">
         <header><strong>${esc(c.nombre)}</strong><span>${esc(usoTxt[c.uso] || c.uso)}</span></header>
-        <div class="cava-camara"><div class="cava-nivel" style="height:${pct.toFixed(1)}%"></div><div class="cava-cifra">${c.uso === 'excluida' ? '0' : fRes(c.usadas)}</div></div>
-        <footer>${c.uso === 'excluida' ? 'No recibe este cálculo: ordena el despacho' : `${fRes(c.usadas)} de ${fN(c.canales)} · libres ${fRes(libre)}`}</footer>
+        <div class="cava-camara"><div class="cava-nivel" style="height:${pct.toFixed(1)}%"></div><div class="cava-cifra">${fRes(mostradas)}</div></div>
+        <footer>${pie}</footer>
       </article>`;
     }).join('');
     kpis = `

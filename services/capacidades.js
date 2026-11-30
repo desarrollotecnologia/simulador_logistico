@@ -22,7 +22,7 @@ export const CAVAS_CANAL = [
   { nombre: 'Cava 5', canales: 168, uso: 'operativa' },
   { nombre: 'Cava 6A', canales: 84, uso: 'operativa' },
   { nombre: 'Cava 6B', canales: 84, uso: 'operativa' },
-  { nombre: 'Cava 7', canales: 144, uso: 'excluida', nota: 'Sirve para mover las canales y ordenar el despacho. No se suma a la capacidad operativa ni a Oreo' },
+  { nombre: 'Cava 7', canales: 144, uso: 'excluida', nota: 'Tránsito: las canales pueden quedarse un momento mientras se mueven de un lado a otro. Ese inventario se muestra y no se suma a las cavas operativas ni a Oreo' },
   { nombre: 'Cava 8', canales: 80, uso: 'operativa' },
   { nombre: 'Cava 9', canales: 90, uso: 'operativa' },
   { nombre: 'Cava 10', canales: 75, uso: 'operativa' },
