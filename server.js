@@ -10,6 +10,7 @@ import { obtenerEstado, obtenerEstudio, refrescarEstudio } from './services/estu
 import { responder } from './services/agente.service.js';
 import { nombreVisible, PERMITIDOS, procesarCarga } from './services/archivos.service.js';
 import { obtenerMemoria, registrarConsulta } from './services/memoria.service.js';
+import { simularOperacion } from './services/simulacion.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -122,6 +123,38 @@ app.post('/api/agente', async (req, res) => {
     res.json(salida);
   } catch (err) {
     res.status(500).json({ error: err.message || 'No se pudo consultar.' });
+  }
+});
+
+app.post('/api/simulacion', (req, res) => {
+  const estudio = obtenerEstudio();
+  if (!estudio) {
+    res.status(503).json({ error: 'El estudio todavía no está listo.' });
+    return;
+  }
+  const body = req.body || {};
+  const salidaRaw = body.salidaCanales;
+  const loteRaw = body.loteCanales;
+  const demoraRaw = body.demoraDias;
+  const salidaCanales = salidaRaw === '' || salidaRaw == null ? null : Number(salidaRaw);
+  const loteCanales = loteRaw === '' || loteRaw == null ? 0 : Number(loteRaw);
+  const demoraDias = demoraRaw === '' || demoraRaw == null ? 1 : Number(demoraRaw);
+  const usarAptas = body.usarAptas === true || body.usarAptas === 'true'
+    || salidaCanales == null || Number.isNaN(salidaCanales);
+  try {
+    const sim = simularOperacion(estudio, {
+      salidaCanales: Number.isFinite(salidaCanales) ? salidaCanales : null,
+      usarAptas,
+      loteCanales: Number.isFinite(loteCanales) ? Math.max(0, loteCanales) : 0,
+      demoraDias: Number.isFinite(demoraDias) ? Math.max(1, demoraDias) : 1,
+    });
+    if (sim.error) {
+      res.status(400).json({ error: sim.error });
+      return;
+    }
+    res.json(sim);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'No se pudo simular.' });
   }
 });
 

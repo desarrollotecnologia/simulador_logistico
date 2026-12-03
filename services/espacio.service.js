@@ -1,5 +1,5 @@
 import { CAVAS_CANAL } from './capacidades.js';
-import { sumarDias } from './fechas.js';
+import { dow, sumarDias } from './fechas.js';
 
 const OPERATIVA = CAVAS_CANAL.filter((c) => c.uso === 'operativa').reduce((s, c) => s + c.canales, 0);
 const CONTINGENCIA = CAVAS_CANAL.filter((c) => c.uso === 'contingencia').reduce((s, c) => s + c.canales, 0);
@@ -39,10 +39,12 @@ export function armarEspacio({ inventario, programado, desposte, dias, hoy }) {
   let stock = ocupadas;
   for (let i = 0; i < 7; i += 1) {
     const fecha = sumarDias(hoy, i);
+    const domingo = dow(fecha) === 0;
     const registrado = i === 0 ? sale : Math.min(stock, canales(porDia.find((d) => d.dia === fecha)?.medias || 0));
     const libresDia = OPERATIVA - (stock - registrado);
-    const cabenDia = Math.max(0, Math.floor(libresDia));
-    const plan = (dias || []).find((d) => d.dia === fecha)?.programadas || 0;
+    // Domingo: hay despacho, no faena ni plan.
+    const cabenDia = domingo ? 0 : Math.max(0, Math.floor(libresDia));
+    const plan = domingo ? 0 : ((dias || []).find((d) => d.dia === fecha)?.programadas || 0);
     semana.push({
       fecha,
       stock,
@@ -50,6 +52,7 @@ export function armarEspacio({ inventario, programado, desposte, dias, hoy }) {
       libres: libresDia,
       caben: cabenDia,
       plan,
+      domingo,
       llenoDespues: stock - registrado + cabenDia,
     });
     stock = stock - registrado + cabenDia;
@@ -72,5 +75,6 @@ export function armarEspacio({ inventario, programado, desposte, dias, hoy }) {
     semana,
     avisar,
     porDia,
+    porCliente: programado?.porCliente || [],
   };
 }

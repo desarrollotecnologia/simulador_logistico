@@ -9,12 +9,23 @@ import { hoyBogota, mesLargo, sumarDias } from './fechas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE = path.join(__dirname, '..', 'data', 'estudio.json');
-const DESDE = '2026-01-01';
-const HASTA = '2027-01-01';
+const ANIO_INICIO = 2025;
+let DESDE = `${ANIO_INICIO}-01-01`;
+let HASTA = '2027-01-01';
+let ANIOS = ['2025', '2026'];
+
+function sincronizarRangoAnios(hoy = hoyBogota()) {
+  const anioHoy = Number(String(hoy).slice(0, 4));
+  const fin = Number.isFinite(anioHoy) ? anioHoy : ANIO_INICIO;
+  DESDE = `${ANIO_INICIO}-01-01`;
+  HASTA = `${fin + 1}-01-01`;
+  ANIOS = Array.from({ length: Math.max(1, fin - ANIO_INICIO + 1) }, (_, i) => String(ANIO_INICIO + i));
+  return { DESDE, HASTA, ANIOS };
+}
 
 const estado = {
   listo: false,
-  fase: 'Preparando el estudio 2026',
+  fase: 'Preparando el estudio en vivo',
   error: null,
   actualizado: null,
   actualizando: false,
@@ -71,7 +82,7 @@ async function cargarCache() {
     estado.listo = true;
     estado.actualizado = data.generadoEn || null;
     estado.error = null;
-    estado.fase = 'Estudio 2026 listo';
+    estado.fase = 'Estudio en vivo';
     return true;
   } catch {
     return false;
@@ -89,8 +100,9 @@ async function construir() {
   estado.actualizando = true;
   estado.error = null;
   const t0 = Date.now();
+  sincronizarRangoAnios();
   try {
-    estado.fase = 'Leyendo sacrificio y clientes 2026 en SIRT';
+    estado.fase = `Leyendo sacrificio y clientes ${ANIOS[0]}-${ANIOS[ANIOS.length - 1]} en SIRT`;
     const [diasPlanta, diasCliente, especies, inventario, plan, horas, programado, desposte] = await Promise.all([
       consultarDiasPlanta(),
       consultarDiasCliente(),
@@ -123,12 +135,12 @@ async function construir() {
     series = armado.series;
     estado.listo = true;
     estado.actualizado = new Date().toISOString();
-    estado.fase = 'Estudio 2026 listo';
+    estado.fase = 'Estudio en vivo';
     estado.error = null;
     await guardarCache(estado.actualizado).catch((err) => {
       console.warn('No se guardó la copia local del estudio:', err.message);
     });
-    console.log(`Estudio 2026 listo en ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    console.log(`Estudio en vivo listo en ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } catch (err) {
     console.error('Error al armar el estudio:', err);
     estado.error = err.message || 'No se pudo consultar SIRT';
@@ -191,29 +203,32 @@ async function consultarDiasCliente() {
 
 async function consultarHoras() {
   const res = await pool.query(`
-    SELECT EXTRACT(HOUR FROM fecha_insensibilizacion AT TIME ZONE 'America/Bogota')::int AS hora,
+    SELECT to_char(fecha_insensibilizacion::date, 'YYYY') AS anio,
+           EXTRACT(HOUR FROM fecha_insensibilizacion AT TIME ZONE 'America/Bogota')::int AS hora,
            COUNT(*)::int AS reses
     FROM trazabilidad_proceso.producto
     WHERE fecha_insensibilizacion >= TIMESTAMP '${DESDE}'
       AND fecha_insensibilizacion < TIMESTAMP '${HASTA}'
-    GROUP BY 1
-    ORDER BY 1
+    GROUP BY 1, 2
+    ORDER BY 1, 2
   `);
-  return res.rows.map((r) => ({ hora: num(r.hora), reses: num(r.reses) }));
+  return res.rows.map((r) => ({ anio: String(r.anio), hora: num(r.hora), reses: num(r.reses) }));
 }
 
 async function consultarEspecies() {
   const res = await pool.query(`
-    SELECT COALESCE(NULLIF(TRIM(especie), ''), 'Sin especie') AS especie,
+    SELECT to_char(fecha_insensibilizacion::date, 'YYYY') AS anio,
+           COALESCE(NULLIF(TRIM(especie), ''), 'Sin especie') AS especie,
            COUNT(*)::int AS reses,
            COALESCE(SUM(peso_animal_pie), 0)::bigint AS kg_pie
     FROM trazabilidad_proceso.producto
     WHERE fecha_insensibilizacion >= TIMESTAMP '${DESDE}'
       AND fecha_insensibilizacion < TIMESTAMP '${HASTA}'
-    GROUP BY 1
-    ORDER BY reses DESC
+    GROUP BY 1, 2
+    ORDER BY anio, reses DESC
   `);
   return res.rows.map((r) => ({
+    anio: String(r.anio),
     especie: r.especie,
     reses: num(r.reses),
     kgPie: num(r.kg_pie),
@@ -256,8 +271,8 @@ async function consultarInventario() {
     const clientes = await client.query(`
       SELECT pe.id_empresa::int AS id,
              TRIM(e.nombre) AS nombre,
-             COUNT(*)::int AS medias,
-             to_char(MIN(p.fecha_insensibilizacion)::date, 'YYYY-MM-DD') AS desde
+             to_char(p.fecha_insensibilizacion::date, 'YYYY-MM-DD') AS dia,
+             COUNT(*)::int AS medias
       FROM trazabilidad_proceso.parte_producto_cava_riel ppcr
       JOIN trazabilidad_proceso.parte_producto pp
         ON pp.id = ppcr.id_parte_producto
@@ -268,8 +283,8 @@ async function consultarInventario() {
         ON pe.id_producto = pp.id_producto AND pe.activo = true
       JOIN organizaciones.empresa e ON e.id = pe.id_empresa
       WHERE ppcr.fecha_salida IS NULL
-      GROUP BY pe.id_empresa, TRIM(e.nombre)
-      ORDER BY medias DESC
+      GROUP BY pe.id_empresa, TRIM(e.nombre), p.fecha_insensibilizacion::date
+      ORDER BY 2, 3
     `);
     return {
       cavas: cavas.rows.map((r) => ({
@@ -283,11 +298,11 @@ async function consultarInventario() {
         dia: r.dia,
         medias: num(r.medias),
       })),
-      clientes: clientes.rows.map((r) => ({
+      clientesPorDia: clientes.rows.map((r) => ({
         id: num(r.id),
         nombre: r.nombre || 'Sin nombre',
+        dia: r.dia,
         medias: num(r.medias),
-        desde: r.desde,
       })),
     };
   } finally {
@@ -361,6 +376,71 @@ function usoCava(clave) {
   return CAVAS_CANAL.find((c) => c.nombre === clave)?.uso || 'otra';
 }
 
+function diasEntre(desde, hasta) {
+  if (!desde || !hasta) return null;
+  const [y1, m1, d1] = String(desde).split('-').map(Number);
+  const [y2, m2, d2] = String(hasta).split('-').map(Number);
+  if (![y1, m1, d1, y2, m2, d2].every(Number.isFinite)) return null;
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+function clientesInventario(fuente, hoy, ayer) {
+  const mapa = new Map();
+  const filas = fuente.clientesPorDia?.length
+    ? fuente.clientesPorDia
+    : (fuente.clientes || []).map((c) => ({
+      id: c.id,
+      nombre: c.nombre,
+      dia: c.desde || hoy,
+      medias: c.medias,
+      mediasAptas: c.mediasAptas,
+      mediasFrescas: c.mediasFrescas,
+    }));
+  for (const row of filas) {
+    const clave = row.id != null ? `id:${row.id}` : `n:${row.nombre}`;
+    let prev = mapa.get(clave);
+    if (!prev) {
+      prev = {
+        id: row.id,
+        nombre: row.nombre || 'Sin nombre',
+        medias: 0,
+        mediasAptas: 0,
+        mediasFrescas: 0,
+        desde: row.dia || null,
+      };
+      mapa.set(clave, prev);
+    }
+    const medias = Number(row.medias) || 0;
+    prev.medias += medias;
+    if (row.mediasAptas != null || row.mediasFrescas != null) {
+      prev.mediasAptas += Number(row.mediasAptas) || 0;
+      prev.mediasFrescas += Number(row.mediasFrescas) || 0;
+    } else if (row.dia) {
+      if (row.dia <= ayer) prev.mediasAptas += medias;
+      else if (row.dia === hoy) prev.mediasFrescas += medias;
+      else if (row.dia > hoy) prev.mediasFrescas += medias;
+      else prev.mediasAptas += medias;
+    } else {
+      prev.mediasAptas += medias;
+    }
+    if (row.dia && (!prev.desde || row.dia < prev.desde)) prev.desde = row.dia;
+  }
+  return [...mapa.values()]
+    .map((c) => {
+      const diasEnCava = diasEntre(c.desde, hoy);
+      return {
+        ...c,
+        canales: c.medias / 2,
+        canalesAptas: c.mediasAptas / 2,
+        canalesFrescas: c.mediasFrescas / 2,
+        diasEnCava,
+        puedeDespachar: c.mediasAptas > 0,
+        noPuedeDespachar: c.mediasFrescas > 0 && c.mediasAptas === 0,
+      };
+    })
+    .sort((a, b) => b.medias - a.medias);
+}
+
 function armarInventario(inventario, dias, hoy) {
   const fuente = Array.isArray(inventario)
     ? { cavas: [], porCavaDia: [], clientes: inventario }
@@ -396,6 +476,9 @@ function armarInventario(inventario, dias, hoy) {
   const total = salas.reduce((s, c) => s + c.medias, 0);
   const seQuedan = salas.reduce((s, c) => s + c.seQuedan, 0);
   const puedenSalir = salas.reduce((s, c) => s + c.puedenSalir, 0);
+  const clientes = clientesInventario(fuente, hoy, ayer);
+  const mediasAptasClientes = clientes.reduce((s, c) => s + c.mediasAptas, 0);
+  const mediasFrescasClientes = clientes.reduce((s, c) => s + c.mediasFrescas, 0);
   const diaHoy = (dias || []).find((d) => d.dia === hoy);
   const diaManana = (dias || []).find((d) => d.dia === manana);
   const sacrificadasHoy = diaHoy?.reses || 0;
@@ -421,8 +504,12 @@ function armarInventario(inventario, dias, hoy) {
     puedenSalirMovimiento: suma('excluida', 'puedenSalir'),
     seQuedanMedias: seQuedan,
     seQuedanCanales,
+    mediasAptas: mediasAptasClientes || puedenSalir,
+    canalesAptas: (mediasAptasClientes || puedenSalir) / 2,
+    mediasFrescas: mediasFrescasClientes || seQuedan,
+    canalesFrescas: (mediasFrescasClientes || seQuedan) / 2,
     salas,
-    clientes: fuente.clientes || [],
+    clientes,
     manana: {
       hoy,
       ayer,
@@ -729,7 +816,8 @@ function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, hora
   const mesesMap = new Map();
   for (const d of dias) {
     const mes = `${d.dia.slice(0, 7)}-01`;
-    if (!mes.startsWith('2026')) continue;
+    const anioMes = mes.slice(0, 4);
+    if (Number(anioMes) < ANIO_INICIO) continue;
     const bloque = mesesMap.get(mes) || {
       mes,
       etiqueta: mesLargo(mes),
@@ -768,10 +856,89 @@ function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, hora
     };
   });
 
-  const resesClientes = clientes.reduce((s, c) => s + c.reses, 0);
-  const resesPlanta = diasPlanta.reduce((s, d) => s + d.reses, 0);
-  const fp = frio.planta || {};
-  const histograma = clientes.reduce((h, c) => {
+  const hoy = hoyBogota();
+  sincronizarRangoAnios(hoy);
+  const aniosDatos = [...new Set(dias.map((d) => String(d.dia).slice(0, 4)).filter(Boolean))];
+  const listaAnios = [...new Set([...ANIOS, ...aniosDatos])]
+    .filter((a) => Number(a) >= ANIO_INICIO && Number(a) <= Number(hoy.slice(0, 4)))
+    .sort();
+  const anioVigente = hoy.slice(0, 4);
+  const anioDefault = listaAnios.includes(anioVigente) ? anioVigente : listaAnios[listaAnios.length - 1];
+  const inventarioReal = armarInventario(inventario, dias, hoy);
+  const espacio = armarEspacio({ inventario: inventarioReal, programado, desposte, dias, hoy });
+
+  const anios = {};
+  for (const anio of listaAnios) {
+    anios[anio] = resumenOperacionAnio({
+      anio,
+      dias,
+      meses,
+      especies,
+      horas: horas || [],
+      clientes,
+      planDisponible: Array.isArray(plan),
+    });
+  }
+  const vigente = anios[anioDefault] || Object.values(anios)[0];
+
+  return {
+    series: seriesLocal,
+    estudio: {
+      generadoEn: new Date().toISOString(),
+      hoy,
+      aniosDisponibles: listaAnios,
+      anioDefault,
+      periodo: {
+        desde: dias[0]?.dia || DESDE,
+        hasta: dias[dias.length - 1]?.dia || hoy,
+      },
+      planDisponible: Array.isArray(plan),
+      sinPropietario: vigente.sinPropietario,
+      // Planta por defecto = año vigente; Operación/Clientes filtran con anios[].
+      planta: vigente.planta,
+      inventario: inventarioReal,
+      espacio,
+      meses,
+      dias,
+      horas: horas || [],
+      clientes,
+      anios,
+      diasTodos: dias,
+      mesesTodos: meses,
+      clientesTodos: clientes,
+    },
+  };
+}
+
+function resumenOperacionAnio({ anio, dias, meses, especies, horas, clientes, planDisponible }) {
+  const diasA = dias.filter((d) => d.dia.startsWith(anio));
+  const mesesA = meses.filter((m) => m.mes.startsWith(anio));
+  const especiesA = (especies || [])
+    .filter((e) => !e.anio || e.anio === anio)
+    .map(({ especie, reses, kgPie }) => ({ especie, reses, kgPie }))
+    .sort((a, b) => b.reses - a.reses);
+  const horasMap = new Map();
+  for (const h of horas || []) {
+    if (h.anio && h.anio !== anio) continue;
+    horasMap.set(h.hora, (horasMap.get(h.hora) || 0) + h.reses);
+  }
+  const horasA = [...horasMap.entries()]
+    .map(([hora, reses]) => ({ hora, reses }))
+    .sort((a, b) => a.hora - b.hora);
+
+  const clientesA = clientes
+    .map((c) => clienteEnAnio(c, anio))
+    .filter((c) => c.reses > 0)
+    .sort((a, b) => b.reses - a.reses);
+
+  const resesPlanta = diasA.reduce((s, d) => s + d.reses, 0);
+  const resesClientes = clientesA.reduce((s, c) => s + c.reses, 0);
+  const despachadas = mesesA.reduce((s, m) => s + (m.despachadas || 0), 0);
+  const medias = mesesA.reduce((s, m) => s + (m.medias || 0), 0);
+  const enCavaCohorte = mesesA.reduce((s, m) => s + (m.enCava || 0), 0);
+  const pesoDias = mesesA.reduce((s, m) => s + ((m.diasPromedio != null && m.despachadas) ? m.despachadas : 0), 0);
+  const sumaDias = mesesA.reduce((s, m) => s + ((m.diasPromedio != null && m.despachadas) ? m.diasPromedio * m.despachadas : 0), 0);
+  const histograma = clientesA.reduce((h, c) => {
     h.d0 += c.histograma.d0;
     h.d1 += c.histograma.d1;
     h.d2 += c.histograma.d2;
@@ -781,45 +948,62 @@ function armar({ diasPlanta, diasCliente, especies, inventario, plan, frio, hora
     return h;
   }, { d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0 });
   const semana = [0, 0, 0, 0, 0, 0, 0];
-  for (const c of clientes) c.semana.forEach((n, i) => { semana[i] += n; });
-
-  const hoy = hoyBogota();
-  const inventarioReal = armarInventario(inventario, dias, hoy);
-  const espacio = armarEspacio({ inventario: inventarioReal, programado, desposte, dias, hoy });
+  for (const c of clientesA) c.semana.forEach((n, i) => { semana[i] += n; });
 
   return {
-    series: seriesLocal,
-    estudio: {
-      generadoEn: new Date().toISOString(),
-      hoy,
-      periodo: {
-        desde: diasPlanta[0]?.dia || DESDE,
-        hasta: diasPlanta[diasPlanta.length - 1]?.dia || hoy,
-      },
-      planDisponible: Array.isArray(plan),
-      sinPropietario: Math.max(0, resesPlanta - resesClientes),
-      planta: {
-        reses: resesPlanta,
-        kgPie: diasPlanta.reduce((s, d) => s + d.kgPie, 0),
-        kgCanal: diasPlanta.reduce((s, d) => s + d.kgCanal, 0),
-        medias: num(fp.medias),
-        despachadas: num(fp.despachadas),
-        enCavaCohorte: num(fp.en_cava),
-        sinCava: num(fp.sin_cava),
-        diasPromedio: numOrNull(fp.dias),
-        histograma,
-        semana,
-        especies,
-        clientes: clientes.length,
-        diasConFaena: diasPlanta.filter((d) => d.reses > 0).length,
-      },
-      inventario: inventarioReal,
-      espacio,
-      meses,
-      dias,
-      horas: horas || [],
-      clientes,
+    anio,
+    periodo: {
+      desde: diasA[0]?.dia || `${anio}-01-01`,
+      hasta: diasA[diasA.length - 1]?.dia || `${anio}-12-31`,
     },
+    planDisponible: !!planDisponible,
+    sinPropietario: Math.max(0, resesPlanta - resesClientes),
+    planta: {
+      reses: resesPlanta,
+      kgPie: diasA.reduce((s, d) => s + d.kgPie, 0),
+      kgCanal: diasA.reduce((s, d) => s + d.kgCanal, 0),
+      medias,
+      despachadas,
+      enCavaCohorte,
+      sinCava: 0,
+      diasPromedio: pesoDias ? redondear(sumaDias / pesoDias) : null,
+      histograma,
+      semana,
+      especies: especiesA,
+      clientes: clientesA.length,
+      diasConFaena: diasA.filter((d) => d.reses > 0).length,
+    },
+    meses: mesesA,
+    dias: diasA,
+    horas: horasA,
+    clientes: clientesA,
+  };
+}
+
+function clienteEnAnio(c, anio) {
+  const meses = (c.meses || []).filter((m) => m.mes.startsWith(anio));
+  const reses = meses.reduce((s, m) => s + (m.reses || 0), 0);
+  const kgPie = meses.reduce((s, m) => s + (m.kgPie || 0), 0);
+  const kgCanal = meses.reduce((s, m) => s + (m.kgCanal || 0), 0);
+  const medias = meses.reduce((s, m) => s + (m.medias || 0), 0);
+  const despachadas = meses.reduce((s, m) => s + (m.despachadas || 0), 0);
+  const enCava = meses.reduce((s, m) => s + (m.enCava || 0), 0);
+  const peso = meses.reduce((s, m) => s + ((m.diasPromedio != null && m.despachadas) ? m.despachadas : 0), 0);
+  const suma = meses.reduce((s, m) => s + ((m.diasPromedio != null && m.despachadas) ? m.diasPromedio * m.despachadas : 0), 0);
+  return {
+    ...c,
+    reses,
+    kgPie,
+    kgCanal,
+    medias,
+    despachadas,
+    enCava,
+    diasPromedio: peso ? redondear(suma / peso) : null,
+    diasActivos: c.diasActivos,
+    promedioDia: c.promedioDia || 0,
+    meses,
+    primera: meses[0]?.mes || c.primera,
+    ultima: meses[meses.length - 1]?.mes || c.ultima,
   };
 }
 

@@ -75,6 +75,71 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--verde); out
 .logo-text h1 { font-size: 1.7rem; font-weight: 800; letter-spacing: -0.4px; color: var(--verde); }
 .logo-text p { color: var(--gris); font-size: 0.9rem; margin-top: 0.15rem; }
 .header-right { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+.anio-sel {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  background: var(--blanco);
+  border: 1px solid var(--verde-c);
+  border-radius: 16px;
+  padding: 0.35rem 0.45rem;
+  box-shadow: var(--sombra);
+}
+.anio-modo {
+  display: inline-flex;
+  background: var(--verde-fondo);
+  border-radius: 12px;
+  padding: 0.15rem;
+  gap: 0.1rem;
+}
+.anio-btn {
+  border: 0;
+  background: transparent;
+  color: var(--verde);
+  font-weight: 700;
+  font-size: 0.86rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.anio-btn.active {
+  background: var(--verde);
+  color: #fff;
+}
+.anio-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.anio-pick label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gris);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.anio-pick select {
+  appearance: none;
+  border: 1.5px solid var(--verde-c);
+  background: var(--verde-fondo);
+  color: var(--verde-h);
+  font-weight: 800;
+  font-size: 1rem;
+  padding: 0.4rem 1.8rem 0.4rem 0.7rem;
+  border-radius: 10px;
+  min-width: 5.2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--verde) 50%), linear-gradient(135deg, var(--verde) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.anio-vs {
+  font-weight: 800;
+  color: var(--verde);
+  font-size: 0.9rem;
+  padding: 0 0.15rem;
+}
 .fecha-badge {
   background: var(--blanco);
   padding: 0.5rem 1.5rem;
@@ -83,6 +148,105 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--verde); out
   color: var(--verde);
   box-shadow: var(--sombra);
   border: 1px solid var(--verde-c);
+}
+.fecha-badge.vivo {
+  background: var(--verde-c);
+  border-color: #86efac;
+}
+.cmp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.cmp-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.cmp-card {
+  background: var(--blanco);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  box-shadow: var(--sombra);
+  padding: 1.1rem 1.2rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.cmp-card-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--texto);
+}
+.cmp-card.rojo .cmp-card-title { color: var(--rojo); }
+.cmp-card.verde .cmp-card-title { color: var(--verde); }
+.cmp-card.amar .cmp-card-title { color: #b45309; }
+.cmp-years {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.cmp-year {
+  background: var(--verde-fondo);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+}
+.cmp-year-lb {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--gris);
+  margin-bottom: 0.25rem;
+}
+.cmp-year-n {
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--texto);
+  letter-spacing: -0.03em;
+}
+.cmp-diff {
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.cmp-diff.up { background: #ecfdf5; }
+.cmp-diff.down { background: var(--rojo-suave); }
+.cmp-diff.flat { background: #f3f4f6; }
+.cmp-diff-lb {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gris);
+}
+.cmp-diff-n {
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.cmp-diff.up .cmp-diff-n { color: var(--verde); }
+.cmp-diff.down .cmp-diff-n { color: var(--rojo); }
+.cmp-diff.flat .cmp-diff-n { color: var(--gris); }
+.cmp-diff-s {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--texto);
+}
+.cmp-delta { font-weight: 700; }
+.cmp-delta.up { color: var(--verde); }
+.cmp-delta.down { color: var(--rojo); }
+.cmp-delta.flat { color: var(--gris); }
+@media (max-width: 1100px) {
+  .cmp-kpis { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .cmp-grid { grid-template-columns: 1fr; }
 }
 .db-badge {
   background: var(--verde-c);
@@ -605,6 +769,39 @@ tr.hoy:hover td { background: #fecaca; }
   position: absolute;
   left: 0; right: 0; bottom: 0;
   background: linear-gradient(180deg, #4ade80, var(--verde));
+  transition: height 0.15s linear;
+}
+.cava-sala.sim-anim {
+  animation: cava-entra 0.45s ease both;
+}
+.cava-sala.sim-anim .cava-camara {
+  box-shadow: inset 0 0 0 0 rgba(26, 122, 66, 0.15);
+}
+.cava-sala.sim-anim.sim-anim-done .cava-camara {
+  animation: cava-pulso 0.55s ease;
+}
+.cava-sala.sim-anim .cava-cifra {
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+.cava-sala.sim-anim.sim-anim-done .cava-cifra {
+  transform: scale(1.06);
+}
+@keyframes cava-entra {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes cava-pulso {
+  0% { box-shadow: inset 0 0 0 0 rgba(26, 122, 66, 0.18); }
+  50% { box-shadow: inset 0 0 0 6px rgba(26, 122, 66, 0.12); }
+  100% { box-shadow: inset 0 0 0 0 rgba(26, 122, 66, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cava-sala.sim-anim,
+  .cava-sala.sim-anim.sim-anim-done .cava-camara {
+    animation: none;
+  }
+  .cava-nivel { transition: none; }
 }
 .cava-nivel.alta, .cava-nivel.sobre { background: linear-gradient(180deg, #fbbf24, #d97706); }
 .cava-sala.sobre { box-shadow: 0 0 0 1px #f59e0b, var(--sombra); }
@@ -626,6 +823,15 @@ tr.hoy:hover td { background: #fecaca; }
 .cava-sala footer { font-size: 0.78rem; color: var(--gris); }
 .cava-dias { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }
 .cava-dias button { font-size: 0.78rem; }
+.sim-panel { margin-top: 1rem; }
+.sim-campos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin-top: 0.75rem;
+}
+.sim-campos .btn-refresh { height: 42px; }
 .empty { padding: 2rem; color: var(--gris); text-align: center; }
 .cargando { padding: 0.2rem 0 1rem; color: var(--gris); }
 .cargando strong { color: var(--verde); }

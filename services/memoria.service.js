@@ -23,6 +23,11 @@ const BASE = [
     texto: 'La capacidad operativa es 1.205 canales (cavas 1, 2, 3, 4, 5, 6A, 6B, 8, 9 y 10). Oreo tiene 200 canales y es solo contingencia. Cava 7 es de tránsito: las canales pueden quedarse un momento mientras se mueven de un lado a otro. Ese inventario se muestra y no se suma a la capacidad operativa ni a Oreo. Un canal de esa tabla equivale a una res en cava.',
     temas: ['capacidad', 'oreo', 'contingencia'],
   },
+  {
+    id: 'domingo-sin-faena',
+    texto: 'Los domingos no se sacrifica y no hay plan de faena; el despacho sí opera. Lo faenado el sábado sale como pronto el domingo en la noche.',
+    temas: ['domingo', 'faena', 'plan', 'sacrificio', 'despacho', 'semana'],
+  },
 ];
 
 const GENERICO = new Set(['reses', 'canal', 'canales', 'cava', 'frio', 'dias', 'despacho', 'sacrificio', 'cliente', 'operacion', 'planta', 'almacenamiento', 'medias', 'faena', 'plan', 'emergencia', 'salida', 'salidas', 'promedio', 'archivo', 'archivos', 'documento', 'documentos', 'imagen', 'imagenes']);
@@ -173,6 +178,25 @@ export function documentosRelacionados(texto) {
     }
   }
   return salida.slice(0, 3);
+}
+
+export function documentoReciente(extensiones) {
+  if (Array.isArray(extensiones) && extensiones.length) {
+    const marcas = extensiones.map(() => '?').join(', ');
+    return db.prepare(`
+      SELECT id, nombre, extension, texto, caracteres, recorte, creado
+      FROM documentos
+      WHERE extension IN (${marcas})
+      ORDER BY creado DESC
+      LIMIT 1
+    `).get(...extensiones) || null;
+  }
+  return db.prepare(`
+    SELECT id, nombre, extension, texto, caracteres, recorte, creado
+    FROM documentos
+    ORDER BY creado DESC
+    LIMIT 1
+  `).get() || null;
 }
 
 export function listarDocumentos() {

@@ -178,7 +178,7 @@ function mensajeGuardado(doc, aviso) {
     parrafos.push(previo.unido);
     if (previo.hayMas) parrafos.push('Arriba está el comienzo. El texto completo quedó escrito en la base.');
   }
-  parrafos.push('Cuando una pregunta coincida con ese texto, lo citaré tal como quedó guardado. Sacrificio, plan y despacho siguen saliendo de SIRT.');
+  parrafos.push('Puedes preguntar qué es o qué contiene. Sacrificio, plan y despacho siguen saliendo de SIRT.');
   return {
     tipo: 'archivo',
     titulo: doc.yaEstaba ? 'Ese archivo ya estaba en la base' : 'Quedó escrito en la base',
@@ -249,7 +249,7 @@ export async function procesarCarga({ ruta, nombre, mime, nota }) {
   }
   let respuesta = null;
   if (nota && !ensenanza) {
-    respuesta = await responder(nota);
+    respuesta = await responder(nota, { documento: doc });
   }
   await registrarConsulta(`Archivo: ${doc.nombre}`, guardado);
   if (respuesta) await registrarConsulta(nota, respuesta);

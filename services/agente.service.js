@@ -1,7 +1,8 @@
 import { calcularCapacidad, CAVAS_CANAL } from './capacidades.js';
 import { obtenerEstudio, obtenerEstado, serieDe } from './estudio.service.js';
-import { documentosRelacionados, etiquetaExtension, extraerEnsenanza, listarDocumentos, obtenerMemoria, recordar, reglasRelacionadas } from './memoria.service.js';
+import { documentoReciente, documentosRelacionados, etiquetaExtension, extraerEnsenanza, listarDocumentos, obtenerMemoria, recordar, reglasRelacionadas } from './memoria.service.js';
 import { DIAS, dow, fechaCorta, fechaLarga, finMes, hoyBogota, inicioMes, mesLargo, nombreDiaSemana, sumarDias } from './fechas.js';
+import { simularOperacion, simularSalida, tablaDespachoClientes } from './simulacion.service.js';
 
 const nf = new Intl.NumberFormat('es-CO');
 const nf1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -84,7 +85,7 @@ function sumarRango(serie, desde, hasta) {
 
 function sumarPlanta(estudio, desde, hasta) {
   const acc = { reses: 0, emergencias: 0, kgPie: 0, kgCanal: 0, programadas: 0, salidas: 0, diasFaena: 0 };
-  for (const d of estudio.dias) {
+  for (const d of (estudio.diasTodos || estudio.dias || [])) {
     if (d.dia < desde || d.dia > hasta) continue;
     acc.reses += d.reses;
     acc.emergencias += d.emergencias || 0;
@@ -190,9 +191,18 @@ function periodoDe(texto, estudio) {
       return { desde: mes, hasta: fin > anoHasta ? anoHasta : fin, etiqueta: mesLargo(mes) };
     }
   }
-  const iso = texto.match(/\b(2026-\d{2}-\d{2})\b/);
+  const iso = texto.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
   if (iso) return { desde: iso[1], hasta: iso[1], etiqueta: fechaLarga(iso[1]) };
-  return { desde: anoDesde, hasta: anoHasta, etiqueta: '2026' };
+  const anioPedido = t.match(/\b(20\d{2})\b/);
+  if (anioPedido) {
+    const anio = anioPedido[1];
+    const desde = `${anio}-01-01`;
+    let hasta = `${anio}-12-31`;
+    if (anoHasta.startsWith(anio)) hasta = anoHasta;
+    else if (estudio.hoy?.startsWith(anio)) hasta = estudio.hoy;
+    return { desde, hasta: hasta < desde ? desde : hasta, etiqueta: anio };
+  }
+  return { desde: anoDesde, hasta: anoHasta, etiqueta: estudio.anioDefault || anoDesde.slice(0, 4) };
 }
 
 function diasObjetivoDe(texto) {
@@ -269,6 +279,10 @@ function ayuda() {
       ['Comparar clientes', 'Compara Olímpica y Zuluaga'],
       ['Días de frío', '¿Qué clientes alargan más el almacenamiento?'],
       ['Proyección', 'Si hoy se sacrifican 400 reses, ¿cuándo se despachan?'],
+      ['Quién puede despachar', '¿A quién se puede despachar hoy y a quién no?'],
+      ['Simular salida', 'Si despacho 300 canales aptas, ¿cuántas reses puedo sacrificar?'],
+      ['Lote con demora', 'Si entro 200 canales y demoran 3 días, ¿cómo queda la semana?'],
+      ['Sacrificio constante', '¿Cómo manejo salidas para un sacrificio alto constante?'],
       ['Menos días en cava', 'Si Olímpica se despacha al día siguiente, ¿cuánto frío se ahorra?'],
       ['Enseñarle una regla', 'Recuerda que el despacho de Olímpica es el sábado'],
       ['Archivo o imagen', 'Adjunta un Excel, CSV, PDF o una foto y pregunta por lo que dice'],
@@ -277,7 +291,7 @@ function ayuda() {
     sugerencias: [
       '¿Cómo va la operación de 2026?',
       '¿Qué hay ahora en cava?',
-      '¿Qué clientes tienen más días de almacenamiento?',
+      '¿A quién se puede despachar hoy y a quién no?',
     ],
   };
 }
@@ -292,8 +306,8 @@ function respuesta(base) {
   };
 }
 
-export async function responder(pregunta) {
-  const salida = await resolver(pregunta);
+export async function responder(pregunta, contexto = {}) {
+  const salida = await resolver(pregunta, contexto);
   return aplicarMemoria(salida, pregunta);
 }
 
@@ -362,8 +376,8 @@ function listarArchivos() {
     titulo: 'Archivos en la base del agente',
     parrafos: [
       docs.length === 1
-        ? 'Hay 1 archivo. El texto leído está escrito en la base y se cita cuando una pregunta coincide con él.'
-        : `Hay ${docs.length} archivos. El texto leído está escrito en la base y se cita cuando una pregunta coincide con él.`,
+        ? 'Hay 1 archivo. Puedes preguntar qué es o qué contiene, y también por un dato que aparezca en el texto.'
+        : `Hay ${docs.length} archivos. Puedes preguntar qué es o qué contiene, y también por un dato que aparezca en el texto.`,
     ],
     columnas: ['Archivo', 'Tipo', 'Caracteres', 'Comienzo'],
     filas: docs.slice(0, 30).map((d) => [
@@ -383,7 +397,196 @@ function esListadoArchivos(t) {
     || (/\b(muestra|muestrame|lista|listar)\b/.test(t) && /\b(archivos|documentos|imagenes)\b/.test(t));
 }
 
-function resolver(pregunta) {
+const RUIDO_ARCHIVO = new Set(['que', 'los', 'las', 'del', 'por', 'con', 'una', 'uno', 'unos', 'unas', 'mas', 'sus', 'son', 'fue', 'ser', 'ver', 'dia', 'hoy', 'mes', 'ano', 'sin', 'nos', 'les', 'hay', 'pero', 'todo', 'todos', 'toda', 'todas', 'desde', 'hasta', 'entre', 'esto', 'eso', 'ahi', 'alli', 'archivo', 'archivos', 'imagen', 'imagenes', 'foto', 'fotos', 'captura', 'pantallazo', 'excel', 'formato', 'pdf', 'documento', 'documentos', 'csv', 'hoja', 'hojas', 'contiene', 'contenido', 'dice', 'trae', 'trata', 'acabo', 'pasar', 'pasado', 'mande', 'mandar', 'enviar', 'enviado', 'adjuntar', 'adjunte', 'subir', 'observar', 'observa', 'puede', 'pueden', 'sobre', 'recien', 'acabas', 'para', 'como', 'donde', 'cuando', 'tiene', 'tienen', 'datos', 'informacion', 'cual', 'cuales', 'este', 'esta', 'ese', 'esa']);
+
+function esPreguntaDeArchivo(t, { adjunto = false } = {}) {
+  if (esListadoArchivos(t)) return false;
+  const mencionaArchivo = /\b(archivo|archivos|imagen|imagenes|foto|fotos|captura|pantallazo|excel|formato|pdf|documento|documentos|csv|hoja|hojas)\b/.test(t);
+  const deictico = /\b(esto|eso|ahi|alli)\b/.test(t) || /\bacabo de (pasar|mandar|enviar|adjuntar|subir)\b/.test(t);
+  const planta = /\b(sacrif|faena|despach|inventario|operacion|reses|canales|medias|semana|promedio|cava|plan)\b/.test(t);
+  if (mencionaArchivo) return true;
+  if (deictico && !planta) return true;
+  if (adjunto && !planta && /\b(que es|que dice|que contiene|que trae|de que trata|observ|explic|describ|resum|revisa|mira|muestra|leer|leiste|contenido)\b/.test(t)) return true;
+  return false;
+}
+
+function documentoDeLaPregunta(t, adjunto) {
+  const imagen = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+  const excel = ['.xlsx', '.xls'];
+  if (/\b(imagen|imagenes|foto|fotos|captura|pantallazo)\b/.test(t)) return documentoReciente(imagen) || adjunto || null;
+  if (/\b(excel|xlsx|xls|formato)\b/.test(t)) return documentoReciente(excel) || adjunto || null;
+  if (/\bpdf\b/.test(t)) return documentoReciente(['.pdf']) || adjunto || null;
+  if (/\bcsv\b/.test(t)) return documentoReciente(['.csv']) || adjunto || null;
+  return adjunto || documentoReciente() || null;
+}
+
+function sinArchivoAdjunto() {
+  return respuesta({
+    tipo: 'archivo',
+    titulo: 'No hay un archivo para revisar',
+    parrafos: ['Adjunta el Excel, CSV, PDF o la imagen en Preguntar y pregunta qué es o qué contiene. El texto que se pueda leer queda en la base y se usa en esa respuesta.'],
+    sugerencias: ['¿Qué archivos tienes en memoria?'],
+  });
+}
+
+function cuandoDelArchivo(creado) {
+  const fecha = new Date(creado || 0);
+  if (Number.isNaN(fecha.getTime()) || !creado) return '';
+  return new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' }).format(fecha);
+}
+
+function limpiarLineaArchivo(linea) {
+  return String(linea || '').replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function hojasDeTexto(texto) {
+  const crudo = String(texto || '');
+  if (!/^Hoja: /m.test(crudo)) return [{ nombre: '', lineas: crudo.split('\n') }];
+  return crudo.split(/\n(?=Hoja: )/).map((bloque) => {
+    const lineas = bloque.split('\n');
+    return {
+      nombre: lineas[0].replace(/^Hoja:\s*/, '').trim(),
+      lineas: lineas.slice(1).filter((l) => l.replace(/\t/g, '').trim()),
+    };
+  });
+}
+
+function tablaDeHoja(lineas) {
+  const celdas = (linea) => String(linea).split('\t').map((c) => c.trim());
+  const idx = lineas.findIndex((l) => celdas(l).filter(Boolean).length >= 3);
+  if (idx < 0) return null;
+  return {
+    columnas: celdas(lineas[idx]),
+    filas: lineas.slice(idx + 1).map(celdas).filter((f) => f.some(Boolean)),
+    intro: lineas.slice(0, idx).map(limpiarLineaArchivo).filter(Boolean),
+  };
+}
+
+function columnasVisibles(columnas) {
+  const normas = columnas.map((h) => normalizar(h));
+  const quiere = ['propietario cliente', 'propietario', 'cliente', 'zona destino', 'cava', 'estado', 'descripcion', 'peso', 'opl'];
+  const usados = new Set();
+  const idx = [];
+  for (const buscada of quiere) {
+    const i = normas.findIndex((h, n) => !usados.has(n) && h.includes(buscada));
+    if (i >= 0) {
+      usados.add(i);
+      idx.push(i);
+    }
+    if (idx.length >= 5) break;
+  }
+  const elegidas = idx.length ? idx : columnas.slice(0, 5).map((_, i) => i);
+  return {
+    idx: elegidas,
+    nombres: elegidas.map((i) => columnas[i] || `Columna ${i + 1}`),
+  };
+}
+
+function lineasCoincidentes(doc, t) {
+  const tokens = [...new Set(normalizar(t).split(' ').filter((w) => w.length >= 3 && !RUIDO_ARCHIVO.has(w)))];
+  if (!tokens.length) return [];
+  const vistos = new Set();
+  const salida = [];
+  for (const linea of String(doc.texto || '').split('\n')) {
+    const limpia = limpiarLineaArchivo(linea);
+    if (limpia.length < 3 || limpia.length > 220) continue;
+    const n = ` ${normalizar(limpia)} `;
+    if (!tokens.some((w) => n.includes(` ${w} `))) continue;
+    if (vistos.has(n)) continue;
+    vistos.add(n);
+    salida.push(limpia);
+    if (salida.length >= 4) break;
+  }
+  return salida;
+}
+
+function explicarDocumento(doc, t) {
+  const tipo = etiquetaExtension(doc.extension);
+  const cuando = cuandoDelArchivo(doc.creado);
+  const guardado = cuando ? ` ${tipo === 'Imagen' ? 'guardada' : 'guardado'} el ${cuando}` : '';
+  if (!String(doc.texto || '').trim()) {
+    return respuesta({
+      tipo: 'archivo',
+      titulo: `${doc.nombre} no tiene texto legible`,
+      parrafos: [
+        `Guardé ${tipo === 'Imagen' ? 'la imagen' : `el ${tipo}`}${guardado}, pero no pude leerle texto.`,
+        tipo === 'Imagen'
+          ? 'Si es una foto de una pantalla, adjúntala de nuevo más nítida y pregunta qué se lee.'
+          : 'Si es un PDF escaneado, adjúntalo como imagen.',
+      ],
+      sugerencias: ['¿Qué archivos tienes en memoria?'],
+    });
+  }
+  const coinciden = lineasCoincidentes(doc, t);
+  const hojas = hojasDeTexto(doc.texto)
+    .map((h) => ({ ...h, tabla: tablaDeHoja(h.lineas) }))
+    .filter((h) => h.tabla);
+  if (hojas.length) return explicarTabla(doc, tipo, guardado, hojas, coinciden);
+  return explicarProsa(doc, tipo, guardado, coinciden);
+}
+
+function explicarTabla(doc, tipo, guardado, hojas, coinciden) {
+  const principal = hojas[0];
+  const { columnas, filas, intro } = principal.tabla;
+  const nombres = hojas.map((h) => h.nombre).filter(Boolean);
+  const resto = hojas.slice(1);
+  const filasResto = resto.reduce((s, h) => s + h.tabla.filas.length, 0);
+  const parteElMismoCorte = resto.length > 0 && filasResto === filas.length;
+  const parrafos = [
+    nombres.length > 1
+      ? `Es un ${tipo}${guardado}, con ${nombres.length} hojas: ${nombres.join(', ')}.`
+      : `Es un ${tipo}${guardado}${principal.nombre ? `, hoja ${principal.nombre}` : ''}.`,
+    ...intro.slice(0, 3),
+    parteElMismoCorte
+      ? `La hoja ${principal.nombre || 'principal'} reúne ${nf.format(filas.length)} filas. Las demás parten ese mismo corte: ${resto.map((h) => `${h.nombre} ${nf.format(h.tabla.filas.length)}`).join(', ')}.`
+      : hojas.map((h) => `${h.nombre || 'Datos'}: ${nf.format(h.tabla.filas.length)} filas`).join(' · '),
+    `Columnas de ${principal.nombre || 'la hoja'}: ${columnas.filter(Boolean).join(', ')}.`,
+  ];
+  if (coinciden.length) parrafos.push(`También aparece esto, que coincide con la pregunta: ${coinciden.join(' | ')}`);
+  const visibles = columnasVisibles(columnas);
+  return respuesta({
+    tipo: 'archivo',
+    titulo: `Qué contiene ${doc.nombre}`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Formato', valor: tipo, tono: 'verde' },
+      { etiqueta: 'Filas', valor: nf.format(parteElMismoCorte ? filas.length : hojas.reduce((s, h) => s + h.tabla.filas.length, 0)), tono: 'rojo' },
+      { etiqueta: 'Hojas', valor: nf.format(hojas.length), tono: 'neutro' },
+    ],
+    columnas: visibles.nombres,
+    filas: filas.slice(0, 6).map((f) => visibles.idx.map((i) => String(f[i] || '').replace(/\s+/g, ' ').trim().slice(0, 42))),
+    nota: `La tabla muestra ${Math.min(6, filas.length)} filas de ${principal.nombre || 'la primera hoja'}. El texto completo está en la base. Sacrificio, plan y despacho de la planta siguen saliendo de SIRT.`,
+    sugerencias: ['¿Qué archivos tienes en memoria?'],
+  });
+}
+
+function explicarProsa(doc, tipo, guardado, coinciden) {
+  const lineas = String(doc.texto || '').split('\n').map(limpiarLineaArchivo).filter((l) => l.length > 1);
+  const muestra = (coinciden.length ? coinciden : lineas).slice(0, 12);
+  const imagen = tipo === 'Imagen';
+  const presentacion = imagen ? `Es una imagen${guardado}` : `Es un ${tipo}${guardado}`;
+  const sigue = imagen
+    ? 'Esto es el texto que pude leer. Si la foto es de una pantalla, la lectura puede quedar incompleta.'
+    : 'Esto es el texto que quedó en la base.';
+  const base = presentacion.trimEnd();
+  const parrafos = [`${base}${base.endsWith('.') ? ' ' : '. '}${sigue}`];
+  if (!muestra.length) parrafos.push('No salió texto legible.');
+  else parrafos.push(...muestra.map((l) => l.slice(0, 280)));
+  if (!coinciden.length && lineas.length > muestra.length) parrafos.push(`Se muestran ${muestra.length} de ${lineas.length} líneas.`);
+  return respuesta({
+    tipo: 'archivo',
+    titulo: imagen ? `Qué se lee en ${doc.nombre}` : `Qué contiene ${doc.nombre}`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Formato', valor: tipo, tono: 'verde' },
+      { etiqueta: 'Caracteres leídos', valor: nf.format(doc.caracteres || lineas.join('').length), tono: 'rojo' },
+    ],
+    nota: doc.recorte ? 'El archivo trae más texto y guardé hasta el tope.' : 'Sacrificio, plan y despacho de la planta siguen saliendo de SIRT.',
+    sugerencias: ['¿Qué archivos tienes en memoria?'],
+  });
+}
+
+function resolver(pregunta, contexto = {}) {
   const texto = String(pregunta || '').trim();
   const t = normalizar(texto);
   if (!t) return ayuda();
@@ -411,6 +614,17 @@ function resolver(pregunta) {
   if (/\b(que reglas|reglas que|que has aprendido|que recuerdas|que tienes en memoria|reglas tienes)\b/.test(t)) {
     return reglasGuardadas();
   }
+
+  if (esPreguntaDeArchivo(t, { adjunto: !!contexto.documento })) {
+    const doc = documentoDeLaPregunta(t, contexto.documento);
+    if (doc) return explicarDocumento(doc, t);
+    return sinArchivoAdjunto();
+  }
+
+  if (esDespachoClientes(t)) return explicarDespachoClientes(estudio);
+  if (esSimLote(t)) return explicarSimLote(estudio, texto);
+  if (esSimSalida(t)) return explicarSimSalida(estudio, texto);
+  if (esSacrificioConstante(t)) return explicarSacrificioConstante(estudio, texto);
 
   if (esOpciones(t)) {
     const cantidad = resesDe(texto);
@@ -471,6 +685,231 @@ function resolver(pregunta) {
   });
 }
 
+function canalesSimDe(texto) {
+  const t = normalizar(texto);
+  const canales = t.match(/(\d[\d\.]*)\s*canales/);
+  if (canales) return Number(String(canales[1]).replace(/\./g, ''));
+  const medias = t.match(/(\d[\d\.]*)\s*medias/);
+  if (medias) return Number(String(medias[1]).replace(/\./g, '')) / 2;
+  const reses = t.match(/(\d[\d\.]*)\s*(reses|animales|cabezas)/);
+  if (reses) return Number(String(reses[1]).replace(/\./g, ''));
+  return null;
+}
+
+function demoraDe(texto) {
+  const t = normalizar(texto);
+  const m = t.match(/(\d+)\s*dias?/);
+  if (m && /\b(demora|demoran|demoras|tardan|tarda|tardar|permanec|quedan|frio|almacen)/.test(t)) return Math.max(1, Number(m[1]));
+  return null;
+}
+
+function esDespachoClientes(t) {
+  if (/\b(quien|a quien|que cliente|que clientes)\b/.test(t) && /\b(despach|puede salir|pueden salir|sale|salen)\b/.test(t)) return true;
+  if (/\b(no se (le )?puede|no cumplen|no cumple|no apt|bloquead)\b/.test(t) && /\b(despach|frio|dia)\b/.test(t)) return true;
+  if (/\b(aptas|aptos|pueden despachar|puede despachar)\b/.test(t) && /\b(cliente|hoy|cava)\b/.test(t)) return true;
+  return false;
+}
+
+function esSimSalida(t) {
+  if (/\b(si despacho|si salen|si saco|si sale|despacho las aptas|despacho lo apto|sale lo apto)\b/.test(t)) return true;
+  if (/\b(simula|simul|escenario)\b/.test(t) && /\b(despach|salida|salen)\b/.test(t)) return true;
+  return false;
+}
+
+function esSimLote(t) {
+  if (/\b(si entro|si entran|si pongo|si meto|lote de|lote hipot)\b/.test(t) && /\b(canal|reses|medias)\b/.test(t)) return true;
+  if (/\b(demoran|demora|tardan)\b/.test(t) && /\b(canal|reses|dias)\b/.test(t) && /\b(si |como queda|semana|cava)\b/.test(t)) return true;
+  return false;
+}
+
+function esSacrificioConstante(t) {
+  if (/\b(sacrificio|faena)\b/.test(t) && /\b(constante|sostenible|alto constante|estable)\b/.test(t)) return true;
+  if (/\b(manejar|manejo|como deberia)\b/.test(t) && /\b(salida|salidas|despach|almacen)\b/.test(t) && /\b(semana|constante|alto)\b/.test(t)) return true;
+  return false;
+}
+
+function explicarDespachoClientes(estudio) {
+  const tabla = tablaDespachoClientes(estudio);
+  if (!tabla.clientes.length) {
+    return respuesta({
+      tipo: 'simulacion',
+      titulo: 'No hay clientes en el inventario abierto',
+      parrafos: ['Hay que actualizar el estudio para leer quién tiene medias en cava.'],
+    });
+  }
+  const aptos = tabla.aptos.slice(0, 12);
+  const bloqueados = tabla.bloqueados.slice(0, 8);
+  const parrafos = [
+    `En cava hay ${fCanal(tabla.ocupadas)} canales operativos. Aptas para despachar esta noche (ya cumplieron el día mínimo): ${fCanal(tabla.aptas)} canales. Frescas de hoy, que no se pueden despachar: ${fCanal(tabla.frescas)} canales.`,
+    aptos.length
+      ? `Se puede despachar de: ${aptos.map((c) => `${c.nombre} (${fCanal(c.canalesAptas)} aptas, ${c.diasEnCava == null ? 'sin días' : `${fD(c.diasEnCava)} días`})`).join('; ')}.`
+      : 'Ningún cliente tiene medias aptas todavía.',
+  ];
+  if (bloqueados.length) {
+    parrafos.push(`No se puede despachar todavía (no cumplen el día de frío): ${bloqueados.map((c) => `${c.nombre} (${fCanal(c.canalesFrescas)} frescas)`).join('; ')}.`);
+  }
+  parrafos.push('El espacio que se cuenta para sacrificar hoy sigue siendo solo lo programado en SIRT, salvo que simules una salida de esas aptas.');
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: 'Quién puede despachar hoy',
+    parrafos,
+    cifras: [
+      { etiqueta: 'Aptas', valor: fCanal(tabla.aptas), tono: 'verde' },
+      { etiqueta: 'Frescas (no salen)', valor: fCanal(tabla.frescas), tono: 'rojo' },
+      { etiqueta: 'Ocupadas', valor: fCanal(tabla.ocupadas), tono: 'amar' },
+      { etiqueta: 'Programado hoy', valor: fCanal(tabla.programadoCanales), tono: 'neutro' },
+    ],
+    columnas: ['Cliente', 'En cava', 'Aptas', 'Frescas', 'Días', 'Programadas'],
+    filas: tabla.clientes.slice(0, 20).map((c) => [
+      c.nombre,
+      fCanal(c.canales),
+      fCanal(c.canalesAptas),
+      fCanal(c.canalesFrescas),
+      c.diasEnCava == null ? '—' : fD(c.diasEnCava),
+      c.programadasHoy ? fN(c.programadasHoy) : '—',
+    ]),
+    recomendacion: tabla.aptas > 0
+      ? `Coordinar la salida de hasta ${fCanal(tabla.aptas)} canales aptas. Las frescas esperan como pronto a mañana en la noche.`
+      : 'Hoy no hay producto apto: no se puede liberar cupo por despacho hasta que cumpla el día mínimo.',
+    sugerencias: [
+      'Si despacho las aptas, ¿cuántas reses puedo sacrificar?',
+      '¿Cómo manejo salidas para un sacrificio alto constante?',
+    ],
+  });
+}
+
+function explicarSimSalida(estudio, texto) {
+  const t = normalizar(texto);
+  const usarAptas = /\b(aptas|apto|lo apto|todas las aptas)\b/.test(t) || canalesSimDe(texto) == null;
+  const salidaCanales = usarAptas ? null : canalesSimDe(texto);
+  const sim = simularSalida(estudio, { usarAptas, salidaCanales });
+  const parrafos = [
+    `Inventario operativo: ${fCanal(sim.ocupadas)} canales. Aptas (sí se pueden despachar): ${fCanal(sim.aptas)}. Frescas (no cumplen el día de frío): ${fCanal(sim.frescas)}.`,
+    `En este escenario salen ${fCanal(sim.salida)} canales${usarAptas ? ' (todas las aptas)' : ''}. Quedan ${fCanal(sim.quedan)} ocupados y caben ${fN(sim.caben)} reses para sacrificar hoy.`,
+    sim.planHoy
+      ? (sim.planCabe
+        ? `El plan de hoy (${fN(sim.planHoy)} reses) cabe con esa salida.`
+        : `El plan de hoy (${fN(sim.planHoy)} reses) no cabe: sobran ${fN(sim.sobranPlan)} frente a ese cupo.`)
+      : 'No hay plan cerrado de faena para hoy en los datos.',
+  ];
+  if (sim.bloqueados.length) {
+    parrafos.push(`No se despacha lo fresco: ${sim.bloqueados.slice(0, 5).map((c) => `${c.nombre} (${fCanal(c.canalesFrescas)})`).join('; ')}.`);
+  }
+  const sost = sim.despachoSostenible;
+  parrafos.push(`Si esa salida se cumple y cada noche sale el lote del día anterior (también el domingo), un sacrificio alto constante ronda ${fN(sost.diario)} reses/día (${fN(sost.totalSemana)} en la semana de faena, sin contar domingo: ese día no hay sacrificio ni plan).`);
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: `Si salen ${fCanal(sim.salida)} canales`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Salen', valor: fCanal(sim.salida), tono: 'verde' },
+      { etiqueta: 'Caben para sacrificar', valor: fN(sim.caben), tono: 'rojo' },
+      { etiqueta: 'Quedan en cava', valor: fCanal(sim.quedan), tono: 'amar' },
+      { etiqueta: 'Constante/día', valor: fN(sost.diario), tono: 'neutro' },
+    ],
+    columnas: ['Día', 'Sale', 'Caben', 'Sacrificio simulado'],
+    filas: (sim.semana || []).map((d) => [
+      `${d.nombre} ${fechaCorta(d.fecha)}`,
+      fCanal(d.sale),
+      fN(d.caben),
+      fN(d.sacrificio),
+    ]),
+    nota: 'Las frescas de hoy no salen en este escenario. Cava 7 no suma cupo. Oreo es solo contingencia.',
+    recomendacion: `Despachar ${fCanal(sim.salida)} canales aptas y armar el plan hasta ${fN(sim.caben)} reses. Para mantener el ritmo, la noche siguiente tiene que salir ese lote.`,
+    sugerencias: [
+      '¿A quién se puede despachar hoy y a quién no?',
+      '¿Cómo manejo salidas para un sacrificio alto constante?',
+    ],
+  });
+}
+
+function explicarSimLote(estudio, texto) {
+  const lote = canalesSimDe(texto) ?? 0;
+  const demora = demoraDe(texto) || 1;
+  const sim = simularOperacion(estudio, {
+    loteCanales: lote,
+    demoraDias: demora,
+    usarAptas: true,
+  });
+  if (sim.error) {
+    return respuesta({ tipo: 'simulacion', titulo: 'No se pudo simular', parrafos: [sim.error] });
+  }
+  const parrafos = [
+    `Escenario: entran ${fCanal(sim.lote)} canales el ${fechaCorta(sim.entra)}. Con el mínimo de 1 día saldrían como pronto la noche del ${fechaCorta(sim.salidaMinima)}. Con ${fN(sim.demora)} días de demora salen el ${fechaCorta(sim.salidaConDemora)}.`,
+    `Antes, si salen las aptas (${fCanal(sim.salida)} canales), caben ${fN(sim.caben)} reses hoy. El lote nuevo ocupa cupo desde hoy y no se despacha hasta cumplir la demora.`,
+  ];
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: `Lote de ${fCanal(sim.lote)} canales · ${fN(sim.demora)} días`,
+    parrafos,
+    cifras: [
+      { etiqueta: 'Entran', valor: fCanal(sim.lote), tono: 'verde' },
+      { etiqueta: 'Demora', valor: `${fN(sim.demora)} días`, tono: 'amar' },
+      { etiqueta: 'Salida con demora', valor: fechaCorta(sim.salidaConDemora), tono: 'rojo' },
+      { etiqueta: 'Caben hoy tras aptas', valor: fN(sim.caben), tono: 'neutro' },
+    ],
+    columnas: ['Día', 'Sale', 'Sale del lote', 'Caben'],
+    filas: (sim.impacto || []).map((d) => [
+      `${d.nombre} ${fechaCorta(d.fecha)}`,
+      fCanal(d.sale),
+      fCanal(d.saleLote),
+      fN(d.caben),
+    ]),
+    nota: 'No se inventa hora de pistoleo ni de camión: solo el día en que el lote ya puede salir.',
+    recomendacion: demora === 1
+      ? `Con demora mínima, el lote sale la noche del ${fechaCorta(sim.salidaMinima)}. Ese día hay que tener despacho listo para no acumular tres jornadas.`
+      : `Con ${fN(demora)} días el lote ocupa cava más tiempo: el sacrificio de esos días debe bajar o el despacho de lo demás debe subir para no pasar las ${fN(sim.operativa)} canales.`,
+    sugerencias: [
+      'Si despacho las aptas, ¿cuántas reses puedo sacrificar?',
+      '¿Cómo manejo salidas para un sacrificio alto constante?',
+    ],
+  });
+}
+
+function explicarSacrificioConstante(estudio, texto) {
+  const cantidad = resesDe(texto);
+  if (cantidad && /\bsemana\b/.test(normalizar(texto))) {
+    return explicarSemanaObjetivo(estudio, cantidad);
+  }
+  const sim = simularSalida(estudio, { usarAptas: true });
+  const sost = sim.despachoSostenible;
+  const parrafos = [
+    `Partiendo del inventario de hoy (${fCanal(sim.ocupadas)} canales) y sacando las aptas (${fCanal(sim.salida)}), quedan ${fCanal(sim.quedan)}. Con salida nocturna del lote anterior, el sacrificio alto constante que cabe es ${fN(sost.diario)} reses al día (${fN(sost.totalSemana)} en la semana de faena).`,
+    `Tope si solo conviven dos jornadas: ${fN(sost.topeNoche)} reses/día. Tope con el frío observado de ${fD(sim.diasFrio)} días: ${fN(sost.topeFrio)} reses/día. Se usa el menor.`,
+    sost.debenSalirAntes > 0
+      ? `Para arrancar ese ritmo hay que sacar además ${fN(sost.debenSalirAntes)} canales de lo que sigue ocupando después de las aptas.`
+      : 'Con las aptas ya hay margen para arrancar ese ritmo el próximo día de faena.',
+    'Manejo: cada noche despachar el lote del día anterior; no dejar frescas sin programar al día siguiente; Cava 7 solo para mover; Oreo no cuenta como cupo de plan.',
+  ];
+  if (sim.aptos.length) {
+    parrafos.push(`Priorizar salida de: ${sim.aptos.slice(0, 6).map((c) => `${c.nombre} (${fCanal(c.canalesAptas)})`).join('; ')}.`);
+  }
+  return respuesta({
+    tipo: 'simulacion',
+    titulo: 'Sacrificio alto constante',
+    parrafos,
+    cifras: [
+      { etiqueta: 'Reses/día sostenibles', valor: fN(sost.diario), tono: 'verde' },
+      { etiqueta: 'Semana de faena', valor: fN(sost.totalSemana), tono: 'rojo' },
+      { etiqueta: 'Sacar aptas hoy', valor: fCanal(sim.salida), tono: 'amar' },
+      { etiqueta: 'Extra antes de arrancar', valor: fN(sost.debenSalirAntes), tono: 'neutro' },
+    ],
+    columnas: ['Día', 'Reses', 'Medias', 'Despacho de esa noche'],
+    filas: (sost.fechas || []).map((f) => [
+      `${f.nombre} ${fechaCorta(f.fecha)}`,
+      fN(f.reses),
+      fN(f.medias),
+      fN(f.despachoNoche),
+    ]),
+    nota: sost.nota,
+    recomendacion: `Armar el plan cerca de ${fN(sost.diario)} reses por día de faena, sacar las aptas hoy y programar cada noche la salida del lote anterior.`,
+    sugerencias: [
+      '¿A quién se puede despachar hoy y a quién no?',
+      'Si quiero sacrificar 2500 reses la próxima semana, ¿cómo debería funcionar?',
+    ],
+  });
+}
+
 function esOpciones(t) {
   if (/\b(opcion|opciones|solucion|soluciones|que debo|que no debo|que deberia|que no deberia|a quien aviso|a que cliente|notificar|avisar)\b/.test(t)) return true;
   if (/\b(cuantas|cuantos|cuanto)\b/.test(t) && /\b(sacrif|faen|caben|cabe|puedo)\b/.test(t)) return true;
@@ -506,14 +945,14 @@ function fechasDeFaena(estudio, hoy) {
   for (let i = 0; i < 6; i += 1) {
     const fecha = sumarDias(lunes, i);
     const indice = dow(fecha);
+    if (indice === 0) continue; // domingo: no hay faena
     const promedio = cuenta[indice] ? Math.round(suma[indice] / cuenta[indice]) : 0;
     if (promedio >= 80) fechas.push({ fecha, nombre: DIAS[indice], promedio });
   }
-  return fechas.length ? fechas : [0, 1, 2, 3, 4, 5].map((i) => ({
-    fecha: sumarDias(lunes, i),
-    nombre: DIAS[dow(sumarDias(lunes, i))],
-    promedio: 0,
-  }));
+  return fechas.length ? fechas : [0, 1, 2, 3, 4, 5].map((i) => {
+    const fecha = sumarDias(lunes, i);
+    return { fecha, nombre: DIAS[dow(fecha)], promedio: 0 };
+  }).filter((f) => dow(f.fecha) !== 0);
 }
 
 function repartirReses(total, n) {
@@ -1016,16 +1455,20 @@ function inventario(estudio) {
     parrafos: [
       `Hay ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fCanal(inv.operativasCanales)} canales. Es el mismo corte del inventario: medias con el movimiento abierto, sin salida.`,
       `Cava 7 tiene ${fN(inv.movimientoMedias)} medias en tránsito. Pueden quedarse un momento mientras se mueven de un lado a otro, y quedan fuera de ese total. ${inv.contingenciaMedias ? `Oreo tiene ${fN(inv.contingenciaMedias)} medias.` : 'Oreo no tiene medias con el movimiento abierto.'}`,
+      (inv.canalesAptas != null || inv.puedenSalirCanales != null)
+        ? `Aptas para despachar esta noche: ${fCanal(inv.canalesAptas ?? inv.puedenSalirCanales)} canales. Frescas de hoy (no salen): ${fCanal(inv.canalesFrescas ?? inv.seQuedanCanales)}.`
+        : '',
       lista.length ? `Los clientes con más medias en ese inventario son ${lista.map((c) => `${c.nombre} (${fN(c.medias)})`).join(', ')}.` : '',
     ].filter(Boolean),
     cifras: [
       { etiqueta: 'Canales en operativas', valor: fCanal(inv.operativasCanales), tono: 'amar' },
-      { etiqueta: 'Medias en operativas', valor: fN(inv.operativasMedias), tono: 'verde' },
+      { etiqueta: 'Aptas', valor: fCanal(inv.canalesAptas ?? inv.puedenSalirCanales), tono: 'verde' },
+      { etiqueta: 'Frescas', valor: fCanal(inv.canalesFrescas ?? inv.seQuedanCanales), tono: 'rojo' },
       { etiqueta: 'Medias en Cava 7', valor: fN(inv.movimientoMedias), tono: 'neutro' },
     ],
     columnas: ['Cava', 'Medias', 'Canales'],
     filas: salas.map((s) => [s.clave, fN(s.medias), fCanal(s.medias / 2)]),
-    sugerencias: ['¿Qué se puede despachar mañana?', '¿Cómo va el plan de hoy?'],
+    sugerencias: ['¿A quién se puede despachar hoy y a quién no?', 'Si despacho las aptas, ¿cuántas reses puedo sacrificar?'],
     nota: 'Canales = medias ÷ 2. La capacidad operativa no incluye Cava 7 ni Oreo.',
   });
 }
