@@ -869,10 +869,21 @@ function renderCavas() {
     } else {
       explicacion = `Esto es el inventario abierto: ${fN(inv.operativasMedias)} medias en las cavas operativas, ${fRes(inv.operativasCanales)} canales. Cava 7 tiene ${fN(inv.movimientoMedias)} medias en tránsito: pueden quedarse un momento para moverlas de un lado a otro, y no entran en las ${fN(cap.operativa)} del inventario operativo.`;
       const libre = cap.operativa - inv.operativasCanales;
+      const totalCanales = Number(inv.canales) || (
+        (Number(inv.operativasCanales) || 0)
+        + (Number(inv.movimientoCanales) || 0)
+        + (Number(inv.contingenciaCanales) || 0)
+      );
+      const totalMedias = Number(inv.medias) || (
+        (Number(inv.operativasMedias) || 0)
+        + (Number(inv.movimientoMedias) || 0)
+        + (Number(inv.contingenciaMedias) || 0)
+      );
       kpis = `
+        <article class="kpi rojo"><div class="kpi-l">Total inventario</div><div class="kpi-n">${fRes(totalCanales)}</div><div class="kpi-s">${fN(totalMedias)} medias · operativas + Cava 7 + Oreo</div></article>
         <article class="kpi verde"><div class="kpi-l">En operativas</div><div class="kpi-n">${fRes(inv.operativasCanales)}</div><div class="kpi-s">${fN(inv.operativasMedias)} medias · de ${fN(cap.operativa)}</div></article>
         <article class="kpi amar"><div class="kpi-l">Libres en el total</div><div class="kpi-n">${fRes(libre)}</div><div class="kpi-s">${libre >= 0 ? 'canales operativos sin ocupar' : 'canales por encima del total operativo'}</div></article>
-        <article class="kpi neutro"><div class="kpi-l">Cava 7 en tránsito</div><div class="kpi-n">${fRes(inv.movimientoCanales)}</div><div class="kpi-s">${fN(inv.movimientoMedias)} medias, un momento. No suman al inventario</div></article>
+        <article class="kpi neutro"><div class="kpi-l">Cava 7 en tránsito</div><div class="kpi-n">${fRes(inv.movimientoCanales)}</div><div class="kpi-s">${fN(inv.movimientoMedias)} medias, un momento. No suman al cupo</div></article>
         <article class="kpi neutro"><div class="kpi-l">Oreo</div><div class="kpi-n">${fRes(inv.contingenciaCanales)}</div><div class="kpi-s">contingencia de ${fN(cap.contingencia)}</div></article>`;
     }
   } else if (modo === 'ahora' || modo === 'manana') {
